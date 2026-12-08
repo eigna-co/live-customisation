@@ -119,7 +119,7 @@ test('native copy, section wallpaper and gift presentation round-trip without ac
   const png='data:image/png;base64,AAAA';
   const d=cleanDraft({version:2,pages:[
     {id:'gift',backgroundOverride:'#DDFFBB',copy:{'next-button':'Select this gift','email-label':'Work email'},
-     copyStyles:{'next-button':{color:'#222222',x:800,y:12,fontSize:16,align:'center'}},
+     copyStyles:{'next-button':{fill:'#ff5500',color:'#222222',x:800,y:12,fontSize:16,align:'center'}},
      sectionOrder:['gift-actions','gift-list','gift-actions','unknown'],
      sections:{'gift-list':{wallpaper:{kind:'image',src:png},background:'transparent',padding:999},'ticket-status':{padding:10}}},
     {id:'details',sections:{'details-fields':{background:'url(https://example.invalid)',text:'not CSS'}}}],
@@ -127,8 +127,8 @@ test('native copy, section wallpaper and gift presentation round-trip without ac
   const [gift,details]=d.pages;
   assert.equal(gift.backgroundOverride,'#DDFFBB');
   assert.equal(details.backgroundOverride,null);
-  assert.equal(gift.copy['next-button'],'Select this gift');
-  assert.deepEqual(gift.copyStyles['next-button'],{color:'#222222',fontSize:16,x:120,y:12,align:'center'});
+  assert.equal(gift.copy['next-button'],undefined);
+  assert.deepEqual(gift.copyStyles['next-button'],{fill:'#ff5500',color:'#222222',fontSize:16,x:0,y:0,align:'center'});
   assert.deepEqual(gift.sectionOrder,['gift-actions','gift-list']);
   assert.equal(gift.sections['gift-list'].wallpaper.src,png);
   assert.equal(gift.sections['gift-list'].padding,48);

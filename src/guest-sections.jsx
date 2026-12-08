@@ -1,6 +1,6 @@
 import React,{createContext,useContext} from 'react';
 import {fixedContactSlot} from '../firebase-functions/detail-fields';
-import {FONTS,wallpaperStyle} from './template-model';
+import {navigationSlot,FONTS,wallpaperStyle} from './template-model';
 
 export const GuestPreviewContext=createContext(null);
 export function useGuestCopy(slot,fallback){
@@ -10,14 +10,14 @@ export function useGuestCopy(slot,fallback){
 export function GuestText({slot,children,fallback,values={}}){
   const view=useContext(GuestPreviewContext);
   const original=fallback??(typeof children==='string'?children:'');
-  const custom=fixedContactSlot(slot)?undefined:view?.copy?.[slot];
+  const custom=fixedContactSlot(slot)||navigationSlot(slot)?undefined:view?.copy?.[slot];
   const value=custom==null?children:custom.replace(/\{([a-z]+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);
   const c=view?.copyStyles?.[slot],style=c?{fontFamily:FONTS[c.font],color:c.color??undefined,fontSize:c.fontSize??undefined,
     ...(c.x||c.y?{position:'relative',left:c.x,top:c.y}:{}),
     ...(c.align?{display:'inline-block',width:'100%',textAlign:c.align}:{}),
     ...(c.width?{display:'inline-block',width:c.width,maxWidth:'100%'}:{})}:undefined;
   if(!view?.onCopy)return style||custom!=null?<span style={{...style,whiteSpace:'pre-wrap'}}>{value}</span>:value;
-  return <EditableCopy key={slot} {...{slot,style,value}} source={custom??original} onCopy={view.onCopy} selected={view.selectedCopy===slot} onBox={view.onCopyBox}/>;
+  return <EditableCopy key={slot} {...{slot,style,value}} source={custom??original} onCopy={view.onCopy} selected={view.selectedCopy===slot} onBox={navigationSlot(slot)?undefined:view.onCopyBox}/>;
 }
 
 function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){

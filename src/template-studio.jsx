@@ -8,7 +8,7 @@ import {fixedContactSlot,generatedColumn,CORE_COLUMNS,draftCoreDetails} from '..
 import {DEFAULT_POSITION} from '../firebase-functions/engraving-placement';
 import StudioGiftsTable from './studio-gifts-table';
 import {Artwork,PublishedArtwork,textStyle} from './guest-artwork';
-import { pageColour, SECTION_IDS, cleanSection, cleanCopyStyle, WIDTH, HEIGHT, MAX_LAYERS, MAX_PAGES, NEUTRAL_THEME, cleanTheme, FONTS, PHOTO, cleanLayer, cleanDraft, center, snap, eventIssues, pageIndex, replacePage, whiteBackgrounds, WALLPAPER_OPTIONS, cleanWallpaper, wallpaperFor, wallpaperStyle } from './template-model';
+import { navigationSlot, pageColour, SECTION_IDS, cleanSection, cleanCopyStyle, WIDTH, HEIGHT, MAX_LAYERS, MAX_PAGES, NEUTRAL_THEME, cleanTheme, FONTS, PHOTO, cleanLayer, cleanDraft, center, snap, eventIssues, pageIndex, replacePage, whiteBackgrounds, WALLPAPER_OPTIONS, cleanWallpaper, wallpaperFor, wallpaperStyle } from './template-model';
 import studioStyles from './template-studio.css';
 
 const key='tge-event-studio-draft-v1';
@@ -426,7 +426,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     text=text.slice(0,limit);
     const selection={slot,text,core:core||null,detail:detail?.id,giftField:giftField?.id,giftId:giftField?draftProduct.id:null,airtableColumn:saved?.airtableColumn??'',required:!!saved?.required,hidden:!!saved?.hidden};
     setNative(current=>typing&&current?.slot===slot?{...current,text}:selection);
-    if(typing&&!detailsOnly&&!fixedContactSlot(slot)&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
+    if(typing&&!detailsOnly&&!navigationSlot(slot)&&!fixedContactSlot(slot)&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
     return limit;
   };
   const selectPart=(id,label,optional)=>{closePanel();finishInline();select(null);setNative(null);setPart({id,label,optional});};
@@ -497,7 +497,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
         <button onClick={()=>changePage(p=>({...p,backgroundOverride:null,background:NEUTRAL_THEME.background}))}>Use site colour</button>
     {<details className="ts-theme"><summary>Guest website colours</summary>
       <div className="ts-theme-colours">{Object.entries(paletteLabels).map(([k,label])=><Colour key={k} label={label} value={draft.guestTheme[k]} onChange={value=>setTheme({[k]:value})}/>)}</div>
-      <div className="ts-actions"><button onClick={()=>edit(whiteBackgrounds)}>Apply white backgrounds</button><small>Turns all guest and canvas page backgrounds white without changing text, accents, or images.</small></div>
+      <div className="ts-actions"><button onClick={()=>edit(whiteBackgrounds)}>Apply white backgrounds</button></div>
     </details>}
     <details className="ts-theme ts-wallpapers"><summary>Background &amp; wallpaper</summary>
       <div className="ts-wallpaper-header">
@@ -505,7 +505,6 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
           <button aria-pressed={!scopeId} onClick={()=>setWallScope('all')}>All pages</button>
           <button aria-pressed={!!scopeId} disabled={!visiblePage} onClick={()=>setWallScope('page')}>This page</button>
         </div>
-        <small>{scopeId?'Only '+(visiblePage.title||'this page')+'.':'Applies to pages without their own background.'}</small>
       </div>
       <div className="ts-wallpaper-options">
         {scopeId&&<button aria-pressed={!selectedWallpaper} onClick={()=>changeWallpaper(null)}><span className="ts-wallpaper-swatch" style={{backgroundColor:draft.guestTheme.background,...wallpaperStyle(draft.wallpaper)}}/>Use site background</button>}
@@ -596,12 +595,12 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
             {native.core==='email'&&<small>This stays an email address so one guest can’t claim twice.</small>}
           </details>}
           {(detailsOnly||fixedContactSlot(native.slot)||!native.slot.endsWith('-placeholder'))&&<>
-            {detailsOnly&&<small>Details page · appearance only</small>}
             <label>Font<select aria-label="Text font" value={copyStyle.font||''} onChange={e=>updateCopyStyle({font:e.target.value})}><option value="">Default</option>{Object.entries(fontNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+            {navigationSlot(native.slot)&&<Colour label="Button colour" value={copyStyle.fill??(native.slot==='back-button'?pageColour(draft.guestTheme,page):draft.guestTheme.accent)} onChange={fill=>updateCopyStyle({fill})}/>}
             <Colour label="Selected text colour" value={copyStyle.color??draft.guestTheme.text} onChange={color=>updateCopyStyle({color})}/>
             <div className="ts-fields"><label>Text size<input type="number" min="8" max="90" value={copyStyle.fontSize??''} placeholder="Default" onChange={e=>updateCopyStyle({fontSize:e.target.value===''?null:Number(e.target.value)})}/></label>
               <label>Text alignment<select value={copyStyle.align??''} onChange={e=>updateCopyStyle({align:e.target.value})}><option value="">Default</option><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
-              {!detailsOnly&&<details><summary>Position</summary><label>Horizontal offset<input type="number" min="-120" max="120" value={copyStyle.x} onChange={e=>updateCopyStyle({x:Number(e.target.value)})}/></label>
+              {!detailsOnly&&!navigationSlot(native.slot)&&<details><summary>Position</summary><label>Horizontal offset<input type="number" min="-120" max="120" value={copyStyle.x} onChange={e=>updateCopyStyle({x:Number(e.target.value)})}/></label>
               <label>Vertical offset<input type="number" min="-120" max="120" value={copyStyle.y} onChange={e=>updateCopyStyle({y:Number(e.target.value)})}/></label></details>}</div>
             <button onClick={()=>changePage(p=>{const copyStyles={...p.copyStyles};delete copyStyles[native.slot];return {...p,copyStyles};})}>Reset text formatting</button>
           </>}

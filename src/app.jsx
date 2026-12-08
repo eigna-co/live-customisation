@@ -259,8 +259,11 @@ function Tag({ children, style = {} }) {
   );
 }
 
-function Btn({ children, onClick, disabled, variant = 'primary', style = {} }) {
-  const editing=!!useContext(GuestPreviewContext)?.onCopy;
+function Btn({ children, onClick, disabled, variant = 'primary', style = {}, navigation }) {
+  const view=useContext(GuestPreviewContext);
+  const editing=!!view?.onCopy;
+  const fill=view?.copyStyles?.[navigation]?.fill;
+  const selectNavigation=editing&&navigation?()=>view.onCopy(navigation,children?.props?.children??''):null;
   const base = {
     width: '100%', height: 54, borderRadius: 999, border: 'none',
     fontFamily: 'var(--display)', fontWeight: 600, fontSize: 15,
@@ -276,11 +279,11 @@ function Btn({ children, onClick, disabled, variant = 'primary', style = {} }) {
     dark:    { background: 'var(--fg)', color: 'var(--bg)' },
   };
   return (
-    <button disabled={disabled&&!editing} aria-disabled={disabled&&editing||undefined} onClick={disabled?undefined:onClick}
+    <button disabled={disabled&&!editing} aria-disabled={disabled&&editing||undefined} onClick={selectNavigation??(disabled?undefined:onClick)}
       onMouseDown={e => !disabled && (e.currentTarget.style.transform = 'scale(0.98)')}
       onMouseUp={e => (e.currentTarget.style.transform = 'scale(1)')}
       onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
-      style={{ ...base, ...variants[variant], ...style }}>
+      style={{ ...base, ...variants[variant], ...style, ...(fill?{background:fill}:{}) }}>
       {children}
     </button>
   );
@@ -288,8 +291,8 @@ function Btn({ children, onClick, disabled, variant = 'primary', style = {} }) {
 
 function StepNavigation({ onBack, onNext, nextLabel = 'Next →', nextDisabled = false, busy = false, action='next' }) {
   return <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
-    <Btn onClick={onBack} disabled={busy} variant="ghost" style={{ width: 104, flexShrink: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}><GuestCopy slot="back-button">← Back</GuestCopy></Btn>
-    <Btn onClick={onNext} disabled={nextDisabled || busy} style={{ flex: 1, minWidth: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}>{busy?nextLabel:<GuestCopy slot={action+'-button'}>{nextLabel}</GuestCopy>}</Btn>
+    <Btn navigation="back-button" onClick={onBack} disabled={busy} variant="ghost" style={{ width: 104, flexShrink: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}><GuestCopy slot="back-button">← Back</GuestCopy></Btn>
+    <Btn navigation={action+'-button'} onClick={onNext} disabled={nextDisabled || busy} style={{ flex: 1, minWidth: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}>{busy?nextLabel:<GuestCopy slot={action+'-button'}>{nextLabel}</GuestCopy>}</Btn>
   </div>;
 }
 
@@ -357,7 +360,7 @@ function StepHeader({ step, total, title, subtitle, onBack }) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 28 }}>
         {onBack ? (
           <button onClick={onBack} style={{
-            background: 'transparent', border: 'none', color: 'var(--fg)',
+            background: guestPreview?.copyStyles?.['back-button']?.fill??'transparent', border: 'none', color: 'var(--fg)',
             fontFamily: 'var(--mono)', fontSize: 11, letterSpacing: 1.5,
             textTransform: 'uppercase', cursor: 'pointer', padding: 0,
             display: 'flex', alignItems: 'center', gap: 6,

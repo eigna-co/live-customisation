@@ -87,8 +87,11 @@ function cleanSection(s={}){
     wallpaper:cleanWallpaper(s.wallpaper,{inherit:true}),hidden:s.hidden===true};
 }
 const validSlot=k=>typeof k==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(k)&&!['constructor','prototype'].includes(k);
+function navigationSlot(slot){
+  return ['back-button','next-button','review-button','submit-button'].includes(slot);
+}
 function cleanCopyStyle(s={}){
-  return {...(Object.hasOwn(FONTS,s.font)?{font:s.font}:{}),...(Number.isFinite(s.width)?{width:integer(s.width,120,16,1200)}:{}),color:colour(s.color,null),fontSize:integer(s.fontSize,null,8,90),
+  return {...(colour(s.fill,null)?{fill:colour(s.fill,null)}:{}),...(Object.hasOwn(FONTS,s.font)?{font:s.font}:{}),...(Number.isFinite(s.width)?{width:integer(s.width,120,16,1200)}:{}),color:colour(s.color,null),fontSize:integer(s.fontSize,null,8,90),
     x:integer(s.x,0,-120,120),y:integer(s.y,0,-120,120),
     align:['left','center','right'].includes(s.align)?s.align:null};
 }
@@ -99,8 +102,8 @@ function cleanPage(input, index, ids) {
     id:safeId(page.id,'page-'+(index+1),ids), title:str(page.title,60,'Page '+(index+1)).trim() || 'Page '+(index+1),
     background:colour(page.background,NEUTRAL_THEME.background), backgroundOverride:colour(page.backgroundOverride,null),
     useDesign:page.useDesign===true, wallpaper:cleanWallpaper(page.wallpaper,{inherit:true}),
-    copy:Object.fromEntries(Object.entries(page.copy??{}).filter(([k,v])=>validSlot(k)&&!fixedContactSlot(k)&&typeof v==='string').slice(0,120).map(([k,v])=>[k,str(v,500)])),
-    copyStyles:Object.fromEntries(Object.entries(page.copyStyles??{}).filter(([k,v])=>validSlot(k)&&v&&typeof v==='object').slice(0,120).map(([k,v])=>[k,cleanCopyStyle(v)])),
+    copy:Object.fromEntries(Object.entries(page.copy??{}).filter(([k,v])=>validSlot(k)&&!fixedContactSlot(k)&&!navigationSlot(k)&&typeof v==='string').slice(0,120).map(([k,v])=>[k,str(v,500)])),
+    copyStyles:Object.fromEntries(Object.entries(page.copyStyles??{}).filter(([k,v])=>validSlot(k)&&v&&typeof v==='object').slice(0,120).map(([k,v])=>[k,cleanCopyStyle(navigationSlot(k)?{...v,x:0,y:0,width:null}:v)])),
     sections:Object.fromEntries((SECTION_IDS[page.id]??[]).filter(k=>page.sections?.[k]&&typeof page.sections[k]==='object').map(k=>[k,cleanSection(page.sections[k])])),
     sectionOrder:(Array.isArray(page.sectionOrder)?page.sectionOrder:[]).filter((k,i,a)=>(SECTION_IDS[page.id]??[]).includes(k)&&a.indexOf(k)===i),
     layers:(Array.isArray(page.layers)?page.layers:[]).slice(0,MAX_LAYERS).map((layer,i)=>{
@@ -160,4 +163,4 @@ function eventIssues({name,start,end,variants}) {
   if (variants.some(v => v.daily > v.total)) issues.push('Daily stock cannot be higher than total stock.');
   return issues;
 }
-module.exports = { pageColour, SECTION_IDS, cleanSection, cleanCopyStyle, WIDTH, HEIGHT, MAX_LAYERS, MAX_PAGES, NEUTRAL_THEME, cleanTheme, WALLPAPER_OPTIONS, cleanWallpaper, wallpaperFor, wallpaperStyle, FONTS, PHOTO, cleanLayer, cleanDraft, center, snap, eventIssues, pageIndex, replacePage, whiteBackgrounds };
+module.exports = { navigationSlot, pageColour, SECTION_IDS, cleanSection, cleanCopyStyle, WIDTH, HEIGHT, MAX_LAYERS, MAX_PAGES, NEUTRAL_THEME, cleanTheme, WALLPAPER_OPTIONS, cleanWallpaper, wallpaperFor, wallpaperStyle, FONTS, PHOTO, cleanLayer, cleanDraft, center, snap, eventIssues, pageIndex, replacePage, whiteBackgrounds };
