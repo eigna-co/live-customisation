@@ -432,7 +432,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   return <EditHistory.Provider value={{run:grouped,undo,redo,canUndo:!!past.length,canRedo:!!future.length}}><div className={'ts'+(preview||website?' ts-preview-mode':'')} onKeyDown={shortcut}><style>{studioStyles}</style>
     <header className="ts-simple-bar"><div className="ts-simple-title">{onBack&&<button onClick={onBack}>Back to queue</button>}<h1>Event Studio</h1>
       <small role="status">{saveState==='saved'?'Saved locally':saveState==='saving'?'Saving…':'Export a backup'}</small></div>
-      <select aria-label="Page" value={shownIndex} onChange={e=>navigate(Number(e.target.value))}>{(website?guestPages:draft.pages).map((p,i)=><option key={p.id} value={i}>{p.title}</option>)}</select>
+
       {!website&&<><button onClick={undo} disabled={!past.length}>Undo</button><button onClick={redo} disabled={!future.length}>Redo</button>
       <select aria-label="Add to page" value="" onChange={e=>{const kind=e.target.value;closePanel();if(kind==='page')addPage();else if(kind==='image')choosePicture();else add(kind)}}><option value="" disabled>＋ Add</option>
         <option value="text">Text</option><option value="image">Image</option><option value="shape">Shape</option><option value="page" disabled={draft.pages.length>=MAX_PAGES}>Page</option></select>
@@ -531,6 +531,10 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
       </div>
 {fit>0&&fit<textLayer.size&&<button onClick={()=>change(textLayer.id,{size:fit})}>Fit text</button>}</div>}
     <div className={'ts-workspace ts-simple-workspace'+(!website&&(native||part||active)&&!panel?' has-selection':'')}>
+      <nav className="ts-page-rail" aria-label="Pages"><h2>Pages</h2>
+        {(website?guestPages:draft.pages).map((item,i)=><button key={item.id} aria-current={i===shownIndex?'page':undefined}
+          onClick={()=>navigate(i)}><span>{i+1}</span>{item.title||'Untitled page'}</button>)}
+      </nav>
       <section className="ts-preview" ref={wrap} aria-label="Canvas workspace">
         {website&&<button onClick={()=>setDesktop(!desktop)}>{desktop?'Mobile view':'Desktop view'}</button>}
         {!website&&page.id==='personalise'&&<div className="ts-actions ts-guest-switch" aria-label="Personalisation views"><button aria-pressed={!review} onClick={()=>{setReview(false);setNative(null);setPart(null);}}>Personalise form</button><button aria-pressed={review} onClick={()=>{setReview(true);setNative(null);setPart(null);}}>Review order screen</button></div>}
