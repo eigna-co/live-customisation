@@ -331,7 +331,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
             padding: '8px 0', letterSpacing: -0.1,
           }}
         />
-        {view?.onCopy&&<button className="ts-part-edit" type="button" onClick={()=>view.onCopy(copyName+'-placeholder',fieldPlaceholder??'')}>Edit placeholder</button>}
+        {view?.onCopy&&<div><GuestCopy slot={copyName+'-placeholder'} fallback={fieldPlaceholder??''}>{fieldPlaceholder||'Edit placeholder'}</GuestCopy></div>}
         {rightAdornment && <div style={{ position: 'absolute', right: 0, top: 8 }}>{rightAdornment}</div>}
       </div>
       {hint && (

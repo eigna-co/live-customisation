@@ -1,3 +1,4 @@
+import Colour from './studio-colour';
 import React,{useState,useRef,useEffect} from 'react';
 import {MAX_DETAIL_FIELDS,generatedColumn} from '../firebase-functions/detail-fields';
 import {EngravingPositionEditor} from './engraving-placement';
@@ -64,11 +65,11 @@ export default function StudioGiftsTable({products,onAdd,onChange,onRemove,onMov
       <div className="ts-gift-details-fields">
         <label>Description<textarea rows={2} maxLength={150} value={active.description??''} onChange={e=>onChange(active.id,{description:e.target.value})}/></label>
         <label>Personalisation method<input maxLength={50} value={active.method??''} onChange={e=>onChange(active.id,{method:e.target.value})}/></label>
-        <label>Colour<input aria-label="Gift colour" type="color" value={active.colour} onChange={e=>onChange(active.id,{colour:e.target.value})}/></label>
+        <Colour label="Gift colour" value={active.colour} onChange={colour=>onChange(active.id,{colour})}/>
       </div>
       <div className="ts-gift-details-fields">
         <label>Photo fit<select aria-label="Photo fit" value={active.imageFit??'contain'} onChange={e=>onChange(active.id,{imageFit:e.target.value})}><option value="contain">Show full photo</option><option value="cover">Fill photo area</option></select></label>
-        <label>Photo backdrop<input type="color" value={active.photoBackdrop??'#F5F6F7'} onChange={e=>onChange(active.id,{photoBackdrop:e.target.value})}/></label>
+        <Colour label="Photo backdrop" value={active.photoBackdrop??'#F5F6F7'} onChange={photoBackdrop=>onChange(active.id,{photoBackdrop})}/>
         <button disabled={!active.photoBackdrop} onClick={()=>onChange(active.id,{photoBackdrop:null})}>Reset photo backdrop</button>
       </div>
       <EngravingPositionEditor key={active.id} src={active.photo===PHOTO?photo:active.photo} product={active}

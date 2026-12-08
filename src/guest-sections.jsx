@@ -15,9 +15,42 @@ export function GuestText({slot,children,fallback,values={}}){
     ...(c.x||c.y?{position:'relative',left:c.x,top:c.y}:{}),
     ...(c.align?{display:'inline-block',width:'100%',textAlign:c.align}:{})}:undefined;
   if(!view?.onCopy)return style?<span style={style}>{value}</span>:value;
-  const open=e=>{e.preventDefault();e.stopPropagation();view.onCopy(slot,view.copy?.[slot]??original);};
-  return <span className="ts-native-copy" title="Select to edit" style={style} data-site-copy={slot}
-    onClick={open} onKeyDown={e=>{if(e.key==='Enter'||e.key===' ')open(e)}} tabIndex={0}>{value||'Edit text'}</span>;
+  return <EditableCopy key={slot} {...{slot,style,value}} source={custom??original} onCopy={view.onCopy}/>;
+}
+
+function EditableCopy({slot,style,value,source,onCopy}){
+  const [editing,setEditing]=React.useState(false);
+  const node=React.useRef(null);
+  const initial=React.useRef('');
+  React.useLayoutEffect(()=>{
+    if(!editing)return;
+    const el=node.current;
+    el.textContent=initial.current;
+    el.focus({preventScroll:true});
+    const selection=window.getSelection();
+    selection.selectAllChildren(el);
+  },[editing]);
+  const begin=e=>{
+    e.preventDefault();e.stopPropagation();
+    initial.current=source;
+    onCopy(slot,source);
+    setEditing(true);
+  };
+  if(!editing)return <span className="ts-native-copy" title="Click to type" style={style} data-site-copy={slot}
+    onClick={begin} onKeyDown={e=>{if(e.key==='Enter'||e.key===' ')begin(e)}} tabIndex={0}>{value||'Edit text'}</span>;
+  return <span ref={node} className="ts-native-copy" style={style} data-site-copy={slot} contentEditable="plaintext-only"
+    role="textbox" aria-label={'Edit '+slot} aria-multiline="true" suppressContentEditableWarning
+    onClick={e=>{e.preventDefault();e.stopPropagation()}}
+    onInput={e=>{
+      const el=e.currentTarget;
+      const limit=onCopy(slot,el.innerText,true);
+      if(el.innerText.length>limit){
+        el.textContent=el.innerText.slice(0,limit);
+        const selection=window.getSelection();selection.selectAllChildren(el);selection.collapseToEnd();
+      }
+    }}
+    onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'||(e.key==='Enter'&&(e.ctrlKey||e.metaKey))){e.preventDefault();e.currentTarget.blur()}}}
+    onBlur={()=>setEditing(false)}/>;
 }
 
 export function GuestSection({id,label,children,style,optional=false,manage, ...props}){

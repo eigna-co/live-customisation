@@ -1,3 +1,4 @@
+import Colour from './studio-colour';
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {seed,otherPages} from './template-pages';
 import {GuestSitePreview} from './app';
@@ -81,9 +82,7 @@ function fittingTextSize(layer) {
     return 0;
   }finally{probe.remove()}
 }
-function Colour({label,value,onChange}) {
-  return <label className="ts-colour"><span>{label}</span><input aria-label={label} type="color" value={value} onChange={e=>onChange(e.target.value)}/><code>{value.toUpperCase()}</code></label>;
-}
+
 export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}) {
   const [draft,setDraft]=useState(initial), draftRef=useRef(draft);
   const [pageId,setPageId]=useState(draft.pages[0].id),[selected,select]=useState(()=>draft.pages[0].useDesign?'title':null),[tab,setTab]=useState('design'),[preview,setPreview]=useState(false);
@@ -386,23 +385,27 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const textLayer=active?.kind==='text'&&page.useDesign?active:null;
   const canEditOriginal=siteSteps.some(([id])=>id===page.id);
   const focusProperties=()=>requestAnimationFrame(()=>inspector.current?.scrollIntoView({block:'nearest'}));
-  const editSlot=(slot,text)=>{
+  const editSlot=(slot,text,typing=false)=>{
     finishInline();select(null);setPart(null);
     const core=page.id==='details'&&Object.keys(CORE_COLUMNS).find(k=>slot===k+'-label');
     const detail=page.id==='details'&&fields.find(f=>slot==='detail-'+f.id+'-label');
     const giftField=page.id==='personalise'&&draftProduct?.detailFields?.find(f=>slot==='gift-question-'+f.id+'-label');
     const saved=core?draft.coreDetails[core]:detail||giftField;
-    setNative({slot,text,core:core||null,detail:detail?.id,giftField:giftField?.id,giftId:giftField?draftProduct.id:null,airtableColumn:saved?.airtableColumn??'',required:!!saved?.required,hidden:!!saved?.hidden});
-    focusProperties();
+    const limit=core||detail||giftField?60:500;
+    text=text.slice(0,limit);
+    const selection={slot,text,core:core||null,detail:detail?.id,giftField:giftField?.id,giftId:giftField?draftProduct.id:null,airtableColumn:saved?.airtableColumn??'',required:!!saved?.required,hidden:!!saved?.hidden};
+    setNative(current=>typing&&current?.slot===slot?{...current,text}:selection);
+    if(typing&&(!(core||detail||giftField)||text.trim()))saveSlot(selection,false);
+    return limit;
   };
   const selectPart=(id,label,optional)=>{finishInline();select(null);setNative(null);setPart({id,label,optional});focusProperties();};
   const copyStyle=native?cleanCopyStyle(page.copyStyles?.[native.slot]):null;
   const updateCopyStyle=fields=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[native.slot]:cleanCopyStyle({...copyStyle,...fields})}}));
   const partStyle=part?cleanSection(page.sections?.[part.id]):null;
   const editGiftFromPage=id=>{setGiftEdit({id});document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'});};
-  const saveSlot=()=>{
-    if(!native)return;
-    const {slot,text,core,detail,giftField,giftId,airtableColumn,required,hidden}=native;
+  const saveSlot=(selection=native,close=true)=>{
+    if(!selection)return;
+    const {slot,text,core,detail,giftField,giftId,airtableColumn,required,hidden}=selection;
     if(core||detail||giftField){
       if(!text.trim()){setMessage('Give this field a label before saving.');return;}
       edit(d=>{
@@ -413,7 +416,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
           {...next,detailFields:d.detailFields.map(f=>f.id===detail?{...f,label:text.trim().slice(0,60),airtableColumn:airtableColumn.trim(),required}:f)};
       });
     }else changePage(p=>({...p,copy:{...p.copy,[slot]:text}}));
-    setNative(null);
+    if(close)setNative(null);
   };
   const editArt=({height,scale:actualScale})=><div ref={stage} role="region" aria-label="Design canvas" tabIndex={0} className="ts-guest-artboard ts-edit-stage"
     style={{width:WIDTH,height,transform:'scale('+actualScale+')'}}
@@ -481,7 +484,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
         <select aria-label="Font family" disabled={!textLayer} value={textLayer?.font??'sans'} onChange={e=>change(textLayer.id,{font:e.target.value})}>{Object.entries(fontNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
         <input type="number" aria-label="Font size" min="8" max="120" disabled={!textLayer} value={textLayer?.size??''} onChange={e=>change(textLayer.id,{size:Number(e.target.value)})}/>
         {Object.entries({bold:['B','Bold'],italic:['I','Italic'],underline:['U','Underline']}).map(([id,[label,name]])=><button key={id} className={'ts-format-'+id} aria-label={name} aria-pressed={!!textLayer?.[id]} disabled={!textLayer} onClick={()=>change(textLayer.id,{[id]:!textLayer[id]})}>{label}</button>)}
-        <label className="ts-toolbar-color">Colour<input type="color" aria-label="Font colour" disabled={!textLayer} value={textLayer?.fill??'#222523'} onChange={e=>change(textLayer.id,{fill:e.target.value})}/></label>
+        <Colour label="Font colour" disabled={!textLayer} value={textLayer?.fill??'#222523'} onChange={fill=>change(textLayer.id,{fill})}/>
         <select aria-label="Align text" disabled={!textLayer} value={textLayer?.align??'left'} onChange={e=>change(textLayer.id,{align:e.target.value})}>{['left','center','right'].map(k=><option key={k} value={k}>{k==='center'?'Centre':k[0].toUpperCase()+k.slice(1)}</option>)}</select>
       </div>
       <button disabled={!textLayer} onClick={()=>startInline(textLayer)}>Edit text</button>
@@ -566,8 +569,6 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
           <div className="ts-actions"><button disabled={index===0} onClick={()=>movePage(-1)}>Move earlier</button><button disabled={index===draft.pages.length-1} onClick={()=>movePage(1)}>Move later</button><button disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage(true)}>Duplicate page</button><button disabled={draft.pages.length<=1||canEditOriginal} className="ts-danger" onClick={deletePage}>Remove page</button></div>
         </details>}
         {native&&!preview?<div className="ts-native-panel"><h3>Edit {native.slot==='start'?'button label':native.slot}</h3>
-          <label>Website text<textarea aria-label="Website text" autoFocus rows={4} maxLength={native.core||native.detail||native.giftField?60:500} value={native.text} onChange={e=>setNative({...native,text:e.target.value})}
-            onKeyDown={e=>{if(e.key==='Escape')setNative(null);if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))saveSlot()}}/></label>
           {(native.core||native.detail||native.giftField)&&<div className="ts-field-mapping">
             <label>Airtable column name<input aria-label="Airtable column name" maxLength={60}
               placeholder={native.core?CORE_COLUMNS[native.core]:(generatedColumn(native.text,native.detail||native.giftField)??'Type a column name')}
@@ -586,7 +587,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
               <label>Vertical offset<input type="number" min="-120" max="120" value={copyStyle.y} onChange={e=>updateCopyStyle({y:Number(e.target.value)})}/></label></div>
             <button onClick={()=>changePage(p=>{const copyStyles={...p.copyStyles};delete copyStyles[native.slot];return {...p,copyStyles};})}>Reset text formatting</button>
           </>}
-          <div className="ts-actions"><button className="ts-primary" onClick={saveSlot}>{native.core||native.detail||native.giftField?'Save field & Airtable mapping':'Apply text'}</button><button onClick={()=>setNative(null)}>Cancel</button></div>
+          <div className="ts-actions">{(native.core||native.detail||native.giftField)&&<button className="ts-primary" onClick={()=>saveSlot()}>Save Airtable mapping</button>}<button onClick={()=>setNative(null)}>Done</button></div>
         </div>:partStyle&&!preview?<div className="ts-native-panel">
           <h3>{part.label}</h3>
           <Colour label="Section background" value={partStyle.background?.startsWith('#')?partStyle.background:draft.guestTheme.panel} onChange={background=>changeSection(part.id,{background})}/>
