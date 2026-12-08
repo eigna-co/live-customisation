@@ -1,4 +1,5 @@
 import React, { useContext, useState, useEffect, useId, useRef } from 'react';
+import {giftFonts} from '../firebase-functions/gift-fonts';
 import {GuestPreviewContext,GuestText as GuestCopy,GuestSection,GuestSections,useGuestCopy} from './guest-sections';
 import {EngravingPhoto} from './engraving-placement';
 import GuestLayout,{SITE_IDS,guestVariables} from './guest-layout';
@@ -857,8 +858,8 @@ function PersonaliseScreen({ gift, personalisation, setPersonalisation, fontId, 
         <GuestSection id="font-options" label="Font options"><fieldset style={{ border: 0, padding: 0, margin: '8px 0 16px' }}>
           <legend style={{ fontSize: 13, marginBottom: 10 }}><GuestCopy slot="font-label">{gift.studioProduct?'Text font':'Engraving font'}</GuestCopy></legend>
           {gift.personalisation.fonts.map(font => (
-            <label key={font.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', fontFamily: font.css }}>
-              <input type="radio" name="engraving-font" value={font.id} checked={fontId === font.id} onChange={() => setFontId(font.id)} />
+            <label key={font.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 8, minHeight: 36, margin: 0, padding: 0, cursor: 'pointer', fontFamily: font.css }}>
+              <input type="radio" style={{ width: 16, height: 16, flex: '0 0 16px', margin: 0 }} name="engraving-font" value={font.id} checked={fontId === font.id} onChange={() => setFontId(font.id)} />
               {font.name}
             </label>
           ))}
@@ -1345,10 +1346,9 @@ export default function App() {
 // A colour-only preview using the actual customer screen components.
 // Never mount App here: it polls live stock and can submit real redemptions.
 export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,renderDesign,designHasAction,copy,onCopy,selectedCopy,selectedSection,onCopyBox,onBackdrop,wallpaper,backgroundOverride,copyStyles,sections,sectionOrder,onSection,onGift,studioReview=false,detailFields=[],coreDetails={},productId,onProductChange}) {
-  const previewFonts=INITIAL_GIFTS[0].personalisation.fonts;
   const toGift=p=>({...p,detailFields:(p.detailFields??[]).filter(f=>f.label.trim()),studioProduct:true,remaining:Math.min(p.daily,p.total),eventClosed:false,
     blurb:[p.description,p.method].filter(Boolean).join(' · '),samplePlaceholder:'Alex',
-    personalisation:{preserveCase:true,fonts:previewFonts}});
+    personalisation:{preserveCase:true,fonts:giftFonts(p,INITIAL_GIFTS)}});
   const gifts=event.variants.filter(p=>p.name.trim()).map(toGift);
   const gift=gifts.find(p=>p.id===productId)??gifts[0]??toGift({id:'unconfigured',name:'Event gift',total:0,colour:'#343B3A'});
   const selectProduct=id=>{
@@ -1361,7 +1361,8 @@ export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,rend
 
   const [data,setData]=useState({name:'Alex Tan',company:'Sample Company',email:'alex@example.invalid',phone:'+6590000000'});
   const [personalisation,setPersonalisation]=useState('Alex');
-  const [fontId,setFontId]=useState(gift.personalisation.fonts[0].id);
+  const [chosenFont,setFontId]=useState(null);
+  const fontId=gift.personalisation.fonts.find(f=>f.id===chosenFont)?.id??gift.personalisation.fonts[0].id;
   const {name:eventName,dateLabel}=eventVisuals(event);
   const variables=guestVariables(theme);
   const common={mobile,gift,data,fontId,personalisation};

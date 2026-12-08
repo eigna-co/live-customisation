@@ -5,7 +5,10 @@ const { normalisePhone } = require('./phone');
 function collectionMessage(order, config = settings) {
   if (!/^NU·[0-9A-F]{10}$/.test(order.ticket || '')) throw new Error('Invalid ticket');
   // Use ASCII in SMS: the displayed ticket's middle dot can cause Unicode segmentation.
-  return `Your personalised travel adaptor is ready! Please collect it at ${config.collectionLocation} and show your order reference ${order.ticket.replace('·', '-')}.`;
+  const message = gift => `Your personalised ${gift} is ready! Please collect it at ${config.collectionLocation} and show your order reference ${order.ticket.replace('·', '-')}.`;
+  const name = typeof order.gift === 'string' ? order.gift.trim() : '';
+  if (name && /^[A-Za-z0-9 '-]+$/.test(name) && message(name).length <= 160) return message(name);
+  return message('gift');
 }
 
 async function notifyReady({ db, orderRef, config = settings, env = process.env, fetchImpl = fetch, now = Date.now }) {

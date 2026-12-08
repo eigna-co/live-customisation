@@ -17,7 +17,7 @@
 .ts-add{margin-bottom:10px}.ts-layers{display:grid;gap:5px;max-height:490px;overflow:auto;padding:2px}
 .ts-layers button{text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px}.ts-layers small{text-transform:capitalize;font-weight:400;flex-shrink:0}
 .ts label{display:grid;gap:3px;margin:8px 0;font-weight:600;font-size:.84rem;min-width:0}
-.ts label input:not([type=color]):not([type=checkbox]),.ts select,.ts textarea{display:block;width:100%;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:6px 8px;min-height:34px;color:var(--ink);background:#fff;font:400 .9rem/1.2 system-ui,sans-serif}
+.ts label input:not([type=color]):not([type=checkbox]):not([type=radio]),.ts select,.ts textarea{display:block;width:100%;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:6px 8px;min-height:34px;color:var(--ink);background:#fff;font:400 .9rem/1.2 system-ui,sans-serif}
 .ts label.ts-colour,.ts label.ts-check{display:flex;align-items:center;gap:7px;min-height:32px;flex-wrap:wrap}
 .ts-colour input{appearance:auto;width:32px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer}.ts-colour code{font-size:.74rem;color:var(--muted)}
 .ts-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 7px}

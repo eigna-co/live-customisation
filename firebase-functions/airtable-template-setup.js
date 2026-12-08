@@ -1,4 +1,5 @@
 // Schema setup only. Never deletes or renames columns, touches orders or uses production defaults.
+const {giftFonts}=require('./gift-fonts');
 const {engravingPlacement,engravingPreviewImage}=require('./engraving-placement');
 const {airtable:live}=require('./integration-config.json');
 const {approvedDetailFields,approvedCoreDetails}=require('./detail-fields');
@@ -54,6 +55,7 @@ async function setupAirtableTemplate({draft,config,baseId,tableId,token,apply=fa
   const {activeProducts,...gift}=reviewGifts(draft,config,table.fields.find(f=>same(f.name,'Gift')));
   for(const product of activeProducts){
     const selected=(draft.event?.variants??[]).find(v=>same(v.name?.trim(),product.name.trim()));
+    if(selected.fontNames!==undefined)product.personalisation={...product.personalisation,fonts:giftFonts(selected,config.products)};
     if(Object.hasOwn(selected??{},'engravingPlacement')){
       product.engravingPlacement=engravingPlacement(selected.engravingPlacement);
       if(product.engravingPlacement&&engravingPreviewImage(selected.photo))product.engravingPreviewPhoto=selected.photo;
@@ -66,9 +68,16 @@ async function setupAirtableTemplate({draft,config,baseId,tableId,token,apply=fa
       exact:!!selected.detailFields.find(x=>x.id===f.id)?.airtableColumn?.trim()})));
   }
   if(new Set(picks.map(f=>f.id)).size!==picks.length)throw Error('Duplicate event or gift question ID. Create separate questions.');
+  const editedFonts=draft.event?.variants?.some(v=>v.fontNames!==undefined&&activeProducts.some(p=>same(p.name,v.name?.trim())));
+  const fontField=table.fields.find(f=>f.name==='Font');
+  if(editedFonts&&(!fontField||(!textTypes.has(fontField.type)&&fontField.type!=='singleSelect')))
+    throw Error('Use a writable Font text or single-select field in the staging table.');
+  const names=[...new Set(activeProducts.flatMap(p=>(p.personalisation?.fonts??[]).map(f=>f.name)))];
+  const missingFonts=fontField?.type==='singleSelect'?names.filter(n=>!fontField.options?.choices?.some(c=>c.name===n)):[];
+  if(apply&&editedFonts&&missingFonts.length)throw Error('Register these Font choices in staging first: '+missingFonts.join(', '));
   if(gift.newChoices.length){
     const safeOptions={Status:['Queued'],Font:[...new Set((config.products??[]).flatMap(p=>(p.personalisation?.fonts??[]).map(f=>f.name)))]};
-    for(const field of table.fields.filter(f=>['Status','Font'].includes(f.name)&&['singleSelect','multipleSelects'].includes(f.type))){
+    for(const field of table.fields.filter(f=>(f.name==='Status'||(!editedFonts&&f.name==='Font'))&&['singleSelect','multipleSelects'].includes(f.type))){
       if(field.type!=='singleSelect'||safeOptions[field.name].some(name=>!field.options?.choices?.some(c=>c.name===name)))
         throw Error('Approve the existing '+field.name+' options in the test table before enabling new gift choices.');
     }
@@ -99,6 +108,6 @@ async function setupAirtableTemplate({draft,config,baseId,tableId,token,apply=fa
       if(created.name!==f.airtableColumn||created.type!=='singleLineText')throw Error('Airtable did not confirm the expected field.');
     }
   }
-  return {plan,gift,coreDetails,products:activeProducts,detailFields:validated,airtableTarget:{baseId,tableId,giftMode:gift.mode,pendingGiftChoices:gift.newChoices}};
+  return {plan,gift,missingFonts,coreDetails,products:activeProducts,detailFields:validated,airtableTarget:{baseId,tableId,giftMode:gift.mode,pendingGiftChoices:gift.newChoices}};
 }
 module.exports={setupAirtableTemplate,stagingOnly};

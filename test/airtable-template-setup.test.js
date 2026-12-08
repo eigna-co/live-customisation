@@ -57,7 +57,9 @@ test('gift needs approval; mismatched columns block writes',async()=>{
 });
 test('approved additional gift and new guest answer reach the staging order in one write',async()=>{
   const schema=stub();
-  const setup=await setupAirtableTemplate({draft,config,baseId,tableId,token:'test-only',...schema,apply:true});
+  schema.fields.push({name:'Font',type:'singleLineText'});
+  const edited={...draft,event:{variants:[{...draft.event.variants[0],fontNames:['Garamond']}]}};
+  const setup=await setupAirtableTemplate({draft:edited,config,baseId,tableId,token:'test-only',...schema,apply:true});
   const db=fakeDb();
   const handler=createQueueHandler({getDb:()=>db,now:()=>Date.parse('2026-10-20T02:00:00Z'),
     authFetch:async()=>{throw Error('No external network');},
@@ -65,6 +67,9 @@ test('approved additional gift and new guest answer reach the staging order in o
   const email='airtable-rehearsal@example.test';
   const request={action:'create-redemption',reviewConfirmed:true,requestId:randomUUID(),customDetails:{team:'Logistics'},
     redemption:{name:'Sample Guest',company:'Sample Co',email,phone:'+6598888777',gift:'Canvas tote',decoration:'Alex',font:product.personalisation.fonts[0].id}};
+  const invalid=await handler({httpMethod:'POST',clientAddress:'airtable-test',body:JSON.stringify(request)});
+  assert.ok(invalid.statusCode>=400);
+  request.redemption.font='garamond';
   const result=await handler({httpMethod:'POST',clientAddress:'airtable-test',body:JSON.stringify(request)});
   assert.equal(result.statusCode,201);
   const orderRef=db.doc(paths.root+'/orders/'+digest(email));
@@ -82,6 +87,7 @@ test('approved additional gift and new guest answer reach the staging order in o
   assert.equal(captured.length,1);
   assert.equal(captured[0].fields['Guest - Which team'],'Logistics');
   assert.equal(captured[0].fields.Gift,'Canvas tote');
+  assert.equal(captured[0].fields.Font,'Garamond');
   assert.equal(captured[0].typecast,true);
   assert.equal(db.rows.get(paths.root+'/inventory/tote').reserved,1);
   assert.equal(db.rows.get(paths.root+'/inventory/adaptor'),undefined);
@@ -171,4 +177,18 @@ test('gift-specific fields validate only against that gift and mirror the chosen
   assert.equal(posted.Gift,'Canvas tote');
   assert.equal(posted.Decoration,'Alex');
   assert.equal(posted['Tote thread colour'],'Red');
+});
+
+test('staging plans missing font choices and preserves previously used choices',async()=>{
+  const wire=stub();
+  const field={name:'Font',type:'singleSelect',options:{choices:[{name:'Retired font'}]}};
+  wire.fields.push(field);
+  const input={draft:{...draft,event:{variants:[{...draft.event.variants[0],fontNames:['Georgia']}]}},config,baseId,tableId,token:'test-only',...wire};
+  assert.deepEqual((await setupAirtableTemplate(input)).missingFonts,['Georgia']);
+  await assert.rejects(setupAirtableTemplate({...input,apply:true}),/Register these Font choices/);
+  field.options.choices.push({name:'Georgia'});
+  const ready=await setupAirtableTemplate({...input,apply:true});
+  assert.deepEqual(ready.missingFonts,[]);
+  assert.deepEqual(ready.products[0].personalisation.fonts.map(f=>f.name),['Georgia']);
+  assert.equal(field.options.choices[0].name,'Retired font');
 });

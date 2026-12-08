@@ -15,7 +15,17 @@ if(apply){
 }
 const result=await setup.setupAirtableTemplate({draft:{...draft,detailFields:config.detailFields??[],coreDetails:config.coreDetails??{}},config,baseId:process.env.STAGING_AIRTABLE_BASE,tableId:process.env.STAGING_AIRTABLE_TABLE,
   token:process.env.STAGING_AIRTABLE_TOKEN,apply});
-console.log(JSON.stringify({columns:result.plan.map(f=>({question:f.label,column:f.airtableColumn,action:f.action})),gift:result.gift,applied:apply},null,2));
+console.log(JSON.stringify({columns:result.plan.map(f=>({question:f.label,column:f.airtableColumn,action:f.action})),gift:result.gift,missingFontChoices:result.missingFonts,applied:apply},null,2));
+if(!apply&&result.missingFonts.length){
+  // The Scripting extension supports updating dropdown choices without creating an order.
+  const {baseId,tableId}=result.airtableTarget;
+  console.log('Run this in the staging Airtable Scripting extension, then rerun the plan:');
+  console.log(`if (base.id !== ${JSON.stringify(baseId)}) throw Error('Wrong staging base');
+const field = base.getTable(${JSON.stringify(tableId)}).getField('Font');
+const choices = field.options.choices;
+const missing = ${JSON.stringify(result.missingFonts)}.filter(name => !choices.some(c => c.name === name));
+if (missing.length) await field.updateOptionsAsync({choices: [...choices, ...missing.map(name => ({name}))]});`);
+}
 if(apply){
   await writeFile(outPath,JSON.stringify({...config,products:result.products,coreDetails:result.coreDetails,detailFields:result.detailFields,airtableTarget:result.airtableTarget},null,2)+'\n',{flag:'wx'});
   console.log('Saved staging configuration. No guest orders or catalogue choices were sent.');

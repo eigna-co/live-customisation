@@ -25,6 +25,15 @@ test('collection SMS is one ASCII segment with a recognisable order reference', 
   assert.ok(body.length <= 160); assert.match(body, /^[\x20-\x7E]+$/);
   assert.match(body, /at the booth/); assert.doesNotMatch(body, /Nuvei/); assert.match(body, /NU-0123456789/);
 });
+test('collection message names the ordered gift and falls back for missing or unsupported names', () => {
+  const ticket = 'NU·0123456789';
+  for (const gift of ['travel adaptor', 'tote bag']) {
+    assert.ok(collectionMessage({ticket, gift}, config).startsWith('Your personalised '+gift+' is ready!'));
+  }
+  for (const gift of [undefined, 'x'.repeat(160), 'Café mug']) {
+    assert.ok(collectionMessage({ticket, gift}, config).startsWith('Your personalised gift is ready!'));
+  }
+});
 test('concurrent trigger deliveries submit only one SMS and do not claim delivery', async () => {
   const s = setup(); await Promise.all([s.run(), s.run()]); await s.run();
   assert.equal(s.calls(), 1); assert.equal(s.order().smsState, 'Accepted');

@@ -1,4 +1,5 @@
 const {engravingPlacement}=require('../firebase-functions/engraving-placement');
+const {giftFonts}=require('../firebase-functions/gift-fonts');
 const {fixedContactSlot,draftDetailFields,draftCoreDetails}=require('../firebase-functions/detail-fields');
 const WIDTH = 420;
 const HEIGHT = 620;
@@ -125,7 +126,7 @@ function cleanDraft(input, legacyPages = []) {
       variants: (Array.isArray(event.variants) ? event.variants : []).slice(0,30).map((v, i) => {
         v = v ?? {};
         return {id:safeId(v.id,'variant-'+(i+1),variantIds), name:str(v.name,80), code:str(v.code,30),
-          description:str(v.description,150), inputLabel:str(v.inputLabel,60), inputPlaceholder:str(v.inputPlaceholder,100), engravingPlacement:engravingPlacement(v.engravingPlacement), detailFields:draftDetailFields(v.detailFields), method:str(v.method,50), photo:imageSource(v.photo),
+          ...(v.fontNames===undefined?{}:{fontNames:giftFonts(v).map(f=>f.name)}), description:str(v.description,150), inputLabel:str(v.inputLabel,60), inputPlaceholder:str(v.inputPlaceholder,100), engravingPlacement:engravingPlacement(v.engravingPlacement), detailFields:draftDetailFields(v.detailFields), method:str(v.method,50), photo:imageSource(v.photo),
           colour:colour(v.colour,'#1A1A1A'), imageFit:v.imageFit==='cover'?'cover':'contain', photoBackdrop:colour(v.photoBackdrop,null),
           daily: integer(v.daily, 0, 0, 999999), total: integer(v.total, 0, 0, 999999)};
       })

@@ -1,8 +1,34 @@
+import {configuredFonts,giftFonts,standard} from '../firebase-functions/gift-fonts';
 import Colour from './studio-colour';
 import React,{useState,useRef,useEffect} from 'react';
 import {MAX_DETAIL_FIELDS,generatedColumn} from '../firebase-functions/detail-fields';
 import {EngravingPositionEditor} from './engraving-placement';
 import {PHOTO} from './template-model';
+
+function GiftFontChoices({gift,onChange}){
+  const [name,setName]=useState(''),[error,setError]=useState('');
+  const selected=giftFonts(gift).map(f=>f.name);
+  const choices=[...new Set([...configuredFonts(gift).map(f=>f.name),...standard,...selected])];
+  const save=names=>{
+    try{
+      giftFonts({...gift,fontNames:names});
+      onChange(gift.id,{fontNames:names});
+      setError('');return true;
+    }catch(e){setError(e.message);return false;}
+  };
+  const add=()=>{
+    const family=name.trim();
+    if(selected.some(n=>n.toLowerCase()===family.toLowerCase())){setError('This font is already selected.');return;}
+    if(save([...selected,family]))setName('');
+  };
+  return <fieldset><legend>Guest font choices</legend>
+    {choices.map(n=><label key={n}><input type="checkbox" checked={selected.includes(n)} disabled={selected.length===1&&selected[0]===n}
+      onChange={e=>save(e.target.checked?[...selected,n]:selected.filter(f=>f!==n))}/> {n}</label>)}
+    <label>Other font family<input value={name} maxLength={60} placeholder="e.g. Garamond" onChange={e=>setName(e.target.value)}/></label>
+    <button type="button" disabled={!name.trim()} onClick={add}>Add font</button>
+    {error&&<small role="alert">{error}</small>}
+  </fieldset>;
+}
 
 export default function StudioGiftsTable({products,onAdd,onChange,onRemove,onMove,request,onUpload,onPreview,onPreviewGift,photo}){
   const [editing,setEditing]=useState(null),[newId,setNewId]=useState(null);
@@ -72,6 +98,7 @@ export default function StudioGiftsTable({products,onAdd,onChange,onRemove,onMov
         <Colour label="Photo backdrop" value={active.photoBackdrop??'#F5F6F7'} onChange={photoBackdrop=>onChange(active.id,{photoBackdrop})}/>
         <button disabled={!active.photoBackdrop} onClick={()=>onChange(active.id,{photoBackdrop:null})}>Reset photo backdrop</button>
       </div>
+      <GiftFontChoices key={active.id} gift={active} onChange={onChange}/>
       <EngravingPositionEditor key={active.id} src={active.photo===PHOTO?photo:active.photo} product={active}
         onChange={engravingPlacement=>onChange(active.id,{engravingPlacement})} onUpload={()=>onUpload(active.id)}
         onRemove={()=>onChange(active.id,{photo:''})}/>

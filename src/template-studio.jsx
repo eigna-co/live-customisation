@@ -399,7 +399,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
         if(fixed){
           const styles={...fixed.copyStyles};
           for(const [slot,style] of Object.entries(visual?.copyStyles??{})){
-            styles[slot]={...styles[slot],font:style.font,fontSize:style.fontSize,color:style.color,align:style.align};
+            styles[slot]={...styles[slot],fill:style.fill,font:style.font,fontSize:style.fontSize,color:style.color,align:style.align};
           }
           const sections={...fixed.sections};
           for(const [id,section] of Object.entries(visual?.sections??{})){
