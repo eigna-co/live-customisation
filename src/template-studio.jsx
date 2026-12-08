@@ -85,13 +85,14 @@ function fittingTextSize(layer) {
 
 export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}) {
   const [draft,setDraft]=useState(initial), draftRef=useRef(draft);
-  const [pageId,setPageId]=useState(draft.pages[0].id),[selected,select]=useState(()=>draft.pages[0].useDesign?'title':null),[tab,setTab]=useState('design'),[preview,setPreview]=useState(false);
+  const [pageId,setPageId]=useState(draft.pages[0].id),[selected,select]=useState(null),[preview,setPreview]=useState(false);
   const [website,setWebsite]=useState(startInWebsite),[siteStep,setSiteStep]=useState(0),[desktop,setDesktop]=useState(false);
   const [native,setNative]=useState(null),[part,setPart]=useState(null),[review,setReview]=useState(false);
   const [giftEdit,setGiftEdit]=useState(null);
   const inspector=useRef(null),sectionFile=useRef(null),sectionTarget=useRef(null);
   const [productId,setProductId]=useState(null);
-  const [giftTableOpen,setGiftTableOpen]=useState(false);
+  const [panel,setPanel]=useState(null);
+  const closePanel=()=>setPanel(null);
   const productFile=useRef(null),productTarget=useRef(null);
   const [wallScope,setWallScope]=useState('all');
   const wallFile=useRef(null),wallTarget=useRef(null);
@@ -99,7 +100,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const [saveState,setSaveState]=useState('saved');
   const [past,setPast]=useState([]),[future,setFuture]=useState([]),[message,setMessage]=useState('');
   const [guides,setGuides]=useState({}), [scale,setScale]=useState(1), [fit,setFit]=useState(null);
-  const pagesBar=useRef(null), wrap=useRef(null), stage=useRef(null), pointer=useRef(null), file=useRef(null), json=useRef(null), replace=useRef(null);
+  const wrap=useRef(null), stage=useRef(null), pointer=useRef(null), file=useRef(null), json=useRef(null), replace=useRef(null);
   const index=pageIndex(draft,pageId), page=draft.pages[index];
   const active=page.layers.find(l=>l.id===selected);
   const draftProduct=draft.event.variants.find(p=>p.id===productId&&p.name.trim())??draft.event.variants.find(p=>p.name.trim());
@@ -116,7 +117,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const wallpaperValue=selectedWallpaper??draft.wallpaper;
   const shownIndex=website?safeSiteStep:index, shownCount=website?guestPages.length:draft.pages.length;
   const navigate=i=>website?setSiteStep(i):goTo(draft.pages[i].id);
-  const openWebsite=()=>{finishInline();setSiteStep(Math.max(0,guestPages.findIndex(p=>p.id===page.id)));setWebsite(true);setPreview(false);};
+  const openWebsite=()=>{closePanel();finishInline();setSiteStep(Math.max(0,guestPages.findIndex(p=>p.id===page.id)));setWebsite(true);setPreview(false);};
   const set=(value)=>{draftRef.current=value;setDraft(value);setSaveState('saving');};
   const editingGroup=useRef(null),lastGroup=useRef(null);
   const grouped=(group,fn)=>{editingGroup.current=group;try{return fn()}finally{editingGroup.current=null}};
@@ -136,7 +137,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     if(!cancel&&value.text!==value.original)change(value.id,{text:value.text},value.pageId);
   };
   const change=(id,fields,which=page.id)=>edit(d=>replacePage(d,which,p=>p.layers.some(l=>l.id===id)?({...p,useDesign:true,layers:p.layers.map(l=>l.id===id?cleanLayer({...l,...fields},id):l)}):p));
-  const goTo=id=>{finishInline();setNative(null);setPart(null);setReview(false);setPageId(id);setTab('design');select(null);setGuides({});};
+  const goTo=id=>{closePanel();finishInline();setNative(null);setPart(null);setReview(false);setPageId(id);select(null);setGuides({});};
   function addPage(copy=false){
     if(draftRef.current.pages.length>=MAX_PAGES)return;
     const id=uid();
@@ -145,7 +146,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
       const next=copy?{...p,id,title:(p.title+' copy').slice(0,60)}:{id,title:'Untitled page',background:NEUTRAL_THEME.background,useDesign:true,layers:[]};
       return {...d,pages:[...d.pages.slice(0,at+1),next,...d.pages.slice(at+1)]};
     });
-    goTo(id);setTab('design');
+    goTo(id);
   }
   function deletePage(){
     if(draft.pages.length<=1)return;
@@ -235,11 +236,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     eventChange({variants:current.filter(v=>v.id!==id)});
     setMessage('Gift removed from the draft. Use Undo to restore it.');
   };
-  const manageGifts=()=>{
-    if(page.id==='gift'){document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'});return;}
-    const show=!giftTableOpen;setGiftTableOpen(show);
-    if(show)requestAnimationFrame(()=>document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'}));
-  };
+  const manageGifts=()=>setPanel('Gifts');
   const previewGifts=()=>{finishInline();setSiteStep(2);setWebsite(true);setPreview(false);};
   const chooseGiftPhoto=id=>{productTarget.current=id;productFile.current.click();};
 
@@ -262,14 +259,6 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   useEffect(()=>{
     setFit(!website&&active?.kind==='text'?fittingTextSize(active):null);
   },[active,website]);
-  useEffect(()=>{
-    const strip=pagesBar.current;
-    const chosen=strip?.querySelector('[aria-current="step"]');
-    if(!chosen)return;
-    const visible=strip.getBoundingClientRect(), bounds=chosen.getBoundingClientRect();
-    if(bounds.left<visible.left)strip.scrollLeft+=bounds.left-visible.left-6;
-    else if(bounds.right>visible.right)strip.scrollLeft+=bounds.right-visible.right+6;
-  },[page.id,shownIndex,website]);
   useEffect(()=>{
     const node=wrap.current;
     if(!node)return;
@@ -297,7 +286,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     };
     const base=common(id,{kind,...defaults[kind],...props});
     const layer=duplicate?common(id,{...base,x:base.x+12,y:base.y+12,name:(base.name||kind)+' copy'}):center(base);
-    edit(d=>replacePage(d,which,p=>({...p,useDesign:true,layers:[...p.layers,layer]})));setPageId(which);select(id);setTab('design');setPreview(false);
+    edit(d=>replacePage(d,which,p=>({...p,useDesign:true,layers:[...p.layers,layer]})));setPageId(which);select(id);setPreview(false);
   }
   function remove(){if(!active)return;editDesign(p=>({...p,layers:p.layers.filter(l=>l.id!==selected)}));select(null)}
   function order(dir){editDesign(d=>{const a=[...d.layers],i=a.findIndex(l=>l.id===selected),j=i+dir;if(i<0||j<0||j>=a.length)return d;[a[i],a[j]]=[a[j],a[i]];return {...d,layers:a}})}
@@ -391,7 +380,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const canEditOriginal=siteSteps.some(([id])=>id===page.id);
   const focusProperties=()=>requestAnimationFrame(()=>inspector.current?.scrollIntoView({block:'nearest'}));
   const editSlot=(slot,text,typing=false)=>{
-    finishInline();select(null);setPart(null);
+    closePanel();finishInline();select(null);setPart(null);
     const core=page.id==='details'&&Object.keys(CORE_COLUMNS).find(k=>slot===k+'-label');
     const detail=page.id==='details'&&fields.find(f=>slot==='detail-'+f.id+'-label');
     const giftField=page.id==='personalise'&&draftProduct?.detailFields?.find(f=>slot==='gift-question-'+f.id+'-label');
@@ -403,11 +392,11 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     if(typing&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
     return limit;
   };
-  const selectPart=(id,label,optional)=>{finishInline();select(null);setNative(null);setPart({id,label,optional});};
+  const selectPart=(id,label,optional)=>{closePanel();finishInline();select(null);setNative(null);setPart({id,label,optional});};
   const copyStyle=native?cleanCopyStyle(page.copyStyles?.[native.slot]):null;
   const updateCopyStyle=fields=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[native.slot]:cleanCopyStyle({...copyStyle,...fields})}}));
   const partStyle=part?cleanSection(page.sections?.[part.id]):null;
-  const editGiftFromPage=id=>{setGiftEdit({id});document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'});};
+  const editGiftFromPage=id=>{setPanel('Gifts');setGiftEdit({id});document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'});};
   const saveSlot=(selection=native,close=true)=>{
     if(!selection)return;
     const {slot,text,core,detail,giftField,giftId,airtableColumn,required,hidden}=selection;
@@ -441,14 +430,26 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     </div>;
   const choosePicture=()=>{replace.current={pageId:page.id};file.current.click();};
   return <EditHistory.Provider value={{run:grouped,undo,redo,canUndo:!!past.length,canRedo:!!future.length}}><div className={'ts'+(preview||website?' ts-preview-mode':'')} onKeyDown={shortcut}><style>{studioStyles}</style>
-    <header className="ts-header"><div>{onBack&&<button onClick={onBack}>Back to queue</button>}<span className="ts-label">LIVE PERSONALISATION</span><h1>Event Studio</h1><p>Edit your pages, then check how they look to guests.</p></div>
-      <div className="ts-actions"><button onClick={()=>json.current.click()}>Import</button><button className="ts-primary" onClick={()=>download(draft)}>Export template</button></div>
+    <header className="ts-simple-bar"><div className="ts-simple-title">{onBack&&<button onClick={onBack}>Back to queue</button>}<h1>Event Studio</h1>
+      <small role="status">{saveState==='saved'?'Saved locally':saveState==='saving'?'Saving…':'Export a backup'}</small></div>
+      <select aria-label="Page" value={shownIndex} onChange={e=>navigate(Number(e.target.value))}>{(website?guestPages:draft.pages).map((p,i)=><option key={p.id} value={i}>{p.title}</option>)}</select>
+      {!website&&<><button onClick={undo} disabled={!past.length}>Undo</button><button onClick={redo} disabled={!future.length}>Redo</button>
+      <select aria-label="Add to page" value="" onChange={e=>{const kind=e.target.value;closePanel();if(kind==='page')addPage();else if(kind==='image')choosePicture();else add(kind)}}><option value="" disabled>＋ Add</option>
+        <option value="text">Text</option><option value="image">Image</option><option value="shape">Shape</option><option value="page" disabled={draft.pages.length>=MAX_PAGES}>Page</option></select>
+      <select aria-label="Settings" value={panel||''} onChange={e=>setPanel(e.target.value||null)}><option value="">Settings</option>
+        {['Page settings','Appearance','Layers','Guest questions','Gifts','Event setup','Airtable setup','Template files'].map(v=><option key={v}>{v}</option>)}</select></>}
+      <button className="ts-primary" onClick={()=>{if(website){const id=guestPages[safeSiteStep]?.id;if(id)goTo(id);setWebsite(false);setPreview(false)}else openWebsite()}}>{website?'Back to editing':'Guest preview'}</button>
     </header>
-    <div className="ts-note"><span>LOCAL DRAFT</span> <strong role="status">{saveState==='saved'?'Saved in this browser.':saveState==='saving'?'Saving draft…':'Could not autosave. Export a backup before closing.'}</strong> Nothing is published.</div>
-    <div className="ts-modebar">
-      <div className="ts-actions"><button aria-pressed={!website} onClick={()=>{if(website&&guestPages[safeSiteStep]){const match=draft.pages.find(p=>p.id===guestPages[safeSiteStep].id);if(match)goTo(match.id)}setWebsite(false);setPreview(false)}}>Edit website</button><button aria-pressed={website} onClick={openWebsite}>Guest website</button></div>
-      <span>{website?'Guest preview · Sample data only':'Same page and renderer as Guest website. Select an element to edit.'}</span>
-    </div>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload product photo file" ref={productFile} onChange={uploadProductPhoto}/>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload section wallpaper file" ref={sectionFile} onChange={uploadSection}/>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload wallpaper file" ref={wallFile} onChange={uploadWallpaper}/>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose picture file" ref={file} onChange={imageFile}/>
+    <input hidden type="file" accept=".json,application/json" aria-label="Import template file" ref={json} onChange={load}/>
+    {message&&<p className="ts-message" role="status">{message} <button onClick={()=>setMessage('')}>Dismiss</button></p>}
+    {!website&&panel&&<section className="ts-settings-panel"><header><h2>{panel}</h2><button onClick={closePanel}>Close</button></header>
+      {panel==='Template files'&&<div className="ts-actions"><button onClick={()=>json.current.click()}>Import template</button><button onClick={()=>download(draft)}>Export template</button></div>}
+      {panel==='Appearance'&&<><Colour label="This page colour" value={pageColour(draft.guestTheme,page)} onChange={backgroundOverride=>changePage(p=>({...p,backgroundOverride}))}/>
+        <button onClick={()=>changePage(p=>({...p,backgroundOverride:null,background:NEUTRAL_THEME.background}))}>Use site colour</button>
     {<details className="ts-theme"><summary>Guest website colours</summary>
       <div className="ts-theme-colours">{Object.entries(paletteLabels).map(([k,label])=><Colour key={k} label={label} value={draft.guestTheme[k]} onChange={value=>setTheme({[k]:value})}/>)}</div>
       <div className="ts-actions"><button onClick={()=>edit(whiteBackgrounds)}>Apply white backgrounds</button><small>Turns all guest and canvas page backgrounds white without changing text, accents, or images.</small></div>
@@ -476,33 +477,26 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
         <label>White overlay · {wallpaperValue.wash}%<input aria-label="White overlay" type="range" min="0" max="95" step="5" value={wallpaperValue.wash} onChange={e=>changeWallpaper({...wallpaperValue,wash:Number(e.target.value)})}/></label>
       </div>}
     </details>
-    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload product photo file" ref={productFile} onChange={uploadProductPhoto}/>
-    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload section wallpaper file" ref={sectionFile} onChange={uploadSection}/>
-    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload wallpaper file" ref={wallFile} onChange={uploadWallpaper}/>
-    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose picture file" ref={file} onChange={imageFile}/>
-    <input hidden type="file" accept=".json,application/json" aria-label="Import template file" ref={json} onChange={load}/>
-    {message&&<p className="ts-message" role="status">{message} <button onClick={()=>setMessage('')}>Dismiss</button></p>}
-    {!website&&!preview&&<div className="ts-docbar" role="toolbar" aria-label="Formatting">
-      <div className="ts-toolgroup"><button onClick={undo} disabled={!past.length}>Undo</button><button onClick={redo} disabled={!future.length}>Redo</button></div>
-      <div className="ts-toolgroup"><button onClick={()=>add('text')}>Text</button><button onClick={choosePicture}>Image</button><button onClick={()=>add('shape')}>Shape</button></div>
-      <div className="ts-toolgroup ts-manual-format">
-        <select aria-label="Font family" disabled={!textLayer} value={textLayer?.font??'sans'} onChange={e=>change(textLayer.id,{font:e.target.value})}>{Object.entries(fontNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
-        <input type="number" aria-label="Font size" min="8" max="120" disabled={!textLayer} value={textLayer?.size??''} onChange={e=>change(textLayer.id,{size:Number(e.target.value)})}/>
-        {Object.entries({bold:['B','Bold'],italic:['I','Italic'],underline:['U','Underline']}).map(([id,[label,name]])=><button key={id} className={'ts-format-'+id} aria-label={name} aria-pressed={!!textLayer?.[id]} disabled={!textLayer} onClick={()=>change(textLayer.id,{[id]:!textLayer[id]})}>{label}</button>)}
-        <Colour label="Font colour" disabled={!textLayer} value={textLayer?.fill??'#222523'} onChange={fill=>change(textLayer.id,{fill})}/>
-        <select aria-label="Align text" disabled={!textLayer} value={textLayer?.align??'left'} onChange={e=>change(textLayer.id,{align:e.target.value})}>{['left','center','right'].map(k=><option key={k} value={k}>{k==='center'?'Centre':k[0].toUpperCase()+k.slice(1)}</option>)}</select>
-      </div>
-      <button disabled={!textLayer} onClick={()=>startInline(textLayer)}>Edit text</button>
-      {textLayer&&fit!==null&&fit<textLayer.size&&<div className="ts-fit" role="status">Text may be cut off. {fit>0?<button onClick={()=>change(textLayer.id,{size:fit})}>Fit text</button>:<span>Make the text box bigger.</span>}</div>}
-    </div>}
-    <nav className="ts-pagebar" aria-label="Pages">
-      <span className="ts-pagebar-label">Pages</span>
-      <div className="ts-page-list" ref={pagesBar}>{(website?guestPages:draft.pages).map((p,i)=><button key={p.id} aria-current={i===shownIndex?'step':undefined} onClick={()=>navigate(i)}><span>{i+1}</span>{p.title}</button>)}</div>
-      {!preview&&!website&&<button className="ts-add-page" disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage()}>Add page</button>}
-    </nav>
-    {!website&&!preview&&(page.id==='gift'||giftTableOpen)&&<StudioGiftsTable products={draft.event.variants}
+</>}
+      {panel==='Layers'&&<>          <div className="ts-layers">{[...page.layers].reverse().map(l=><button key={l.id} aria-pressed={selected===l.id} onClick={()=>{closePanel();setNative(null);setPart(null);select(l.id);setPreview(false);if(!page.useDesign)changePage(p=>({...p,useDesign:true}));}}>{l.name||l.kind}<small>{l.kind}</small></button>)}</div>
+</>}
+      {panel==='Page settings'&&<>        
+          <label className="ts-check"><input type="checkbox" checked={page.useDesign} onChange={e=>changePage(p=>({...p,useDesign:e.target.checked}))}/> Show canvas design to guests</label>
+          <label>Page name<input maxLength={60} value={page.title} onChange={e=>changePage(p=>({...p,title:e.target.value}))} onBlur={()=>{if(!page.title.trim())changePage(p=>({...p,title:'Untitled page'}))}}/></label>
+          <div className="ts-actions"><button disabled={index===0} onClick={()=>movePage(-1)}>Move earlier</button><button disabled={index===draft.pages.length-1} onClick={()=>movePage(1)}>Move later</button><button disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage(true)}>Duplicate page</button><button disabled={draft.pages.length<=1||canEditOriginal} className="ts-danger" onClick={deletePage}>Remove page</button></div>
+        
+</>}
+      {panel==='Event setup'&&<>          <h2>Availability</h2>
+          <label>Event name<input value={draft.event.name} onChange={e=>eventChange({name:e.target.value.slice(0,100)})}/></label>
+          <div className="ts-fields"><label>Start date<input type="date" value={draft.event.start} onChange={e=>eventChange({start:e.target.value})}/></label><label>End date<input type="date" value={draft.event.end} onChange={e=>eventChange({end:e.target.value})}/></label></div>
+          <label className="ts-check"><input type="checkbox" checked={draft.event.enabled} onChange={e=>eventChange({enabled:e.target.checked})}/> Available in template</label>
+          <h2>Event products</h2><p>Manage the available gifts and stock in the table.</p>
+          <button onClick={manageGifts}>Manage gifts</button>
+          {!!issues.length&&<ul className="ts-issues">{issues.map(x=><li key={x}>{x}</li>)}</ul>}
+</>}
+      {panel==='Gifts'&&<StudioGiftsTable products={draft.event.variants}
       onAdd={addGift} onChange={updateGift} onRemove={removeGift} onMove={moveGift} request={giftEdit} onUpload={chooseGiftPhoto} onPreview={previewGifts} onPreviewGift={id=>{finishInline();setProductId(id);setSiteStep(3);setWebsite(true);setPreview(false)}} photo={photo}/>}
-    {!website&&!preview&&page.id==='details'&&<section className="ts-gift-manager" aria-label="Additional guest fields">
+      {panel==='Guest questions'&&<section className="ts-gift-manager" aria-label="Additional guest fields">
       <header className="ts-gift-manager-head"><div><h2>Guest details <span className="ts-gift-count">{fields.length} extra</span></h2>
         <p>Click a field label on the guest page to edit its question and Airtable column together. Add event-specific questions here.</p></div>
         <div className="ts-actions">{draft.coreDetails.company?.hidden&&<button onClick={()=>edit(d=>({...d,coreDetails:{...d.coreDetails,company:{...d.coreDetails.company,hidden:false}}}))}>Restore Company field</button>}
@@ -517,8 +511,8 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
         </tr>)}</tbody></table></div>
       <small className="ts-gift-footnote">Type a question and leave its Airtable column blank to generate one during setup. Use a custom column name only if needed. Removing a question keeps its old answers and column.</small>
     </section>}
-    {!website&&!preview&&['details','gift'].includes(page.id)&&<details className="ts-theme ts-airtable-plan">
-      <summary>Preview Airtable setup</summary>
+      {panel==='Airtable setup'&&<div>
+      
       <p>Only guest inputs create columns. Design text and preview answers are never sent.</p>
       <ul>{Object.entries(draft.coreDetails).filter(([,f])=>f.airtableColumn&&!f.hidden).map(([key,f])=><li key={key}>{f.label||CORE_COLUMNS[key]} → <strong>{f.airtableColumn}</strong> (keeps {CORE_COLUMNS[key]} for the order flow)</li>)}
         {draft.coreDetails.company?.hidden&&<li>Company is not collected on this event’s form.</li>}
@@ -526,31 +520,19 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
         {draft.event.variants.flatMap(g=>(g.detailFields??[]).filter(f=>f.label.trim()).map(f=><li key={f.id}>{g.name}: {f.label} → <strong>{f.airtableColumn||generatedColumn(f.label,f.id)}</strong></li>))}
         <li><strong>Gift</strong> → {draft.event.variants.filter(g=>g.name.trim()).map(g=>g.name).join(', ')||'No draft gifts'} (one selected value per order)</li></ul>
       <small>For review only. Columns are generated in the test base during setup. New gifts still need stock and personalisation approval.</small>
-    </details>}
-    <div className="ts-workspace">
-      <aside className="ts-pane">
-        <div className="ts-tabs"><button aria-pressed={tab==='design'} onClick={()=>setTab('design')}>Design</button><button aria-pressed={tab==='event'} onClick={()=>setTab('event')}>Event setup</button></div>
-        {tab==='design' ? <>
-          <nav className="ts-outline" aria-label="Document outline"><h2>Document outline</h2>
-          {draft.pages.map((p,i)=><button key={p.id} aria-current={p.id===page.id?'step':undefined} onClick={()=>goTo(p.id)}><span>{i+1}</span>{p.title||'Untitled page'}</button>)}</nav>
-          <h2>Page backdrop</h2>
-          <Colour label="This page colour" value={pageColour(draft.guestTheme,page)} onChange={backgroundOverride=>changePage(p=>({...p,backgroundOverride}))}/>
-          <div className="ts-actions"><button disabled={!page.backgroundOverride&&page.background===NEUTRAL_THEME.background} onClick={()=>changePage(p=>({...p,backgroundOverride:null,background:NEUTRAL_THEME.background}))}>Use site colour</button>
-          <button onClick={()=>{setWallScope('page');const node=document.querySelector('.ts-wallpapers');if(node){node.open=true;node.scrollIntoView({block:'nearest'});}}}>This page wallpaper</button></div>
-          <h2>Layers</h2><div className="ts-layers">{[...page.layers].reverse().map(l=><button key={l.id} aria-pressed={selected===l.id} onClick={()=>{setNative(null);setPart(null);select(l.id);setPreview(false);if(!page.useDesign)changePage(p=>({...p,useDesign:true}));}}>{l.name||l.kind}<small>{l.kind}</small></button>)}</div>
-        </>:<>
-          <h2>Availability</h2>
-          <label>Event name<input value={draft.event.name} onChange={e=>eventChange({name:e.target.value.slice(0,100)})}/></label>
-          <div className="ts-fields"><label>Start date<input type="date" value={draft.event.start} onChange={e=>eventChange({start:e.target.value})}/></label><label>End date<input type="date" value={draft.event.end} onChange={e=>eventChange({end:e.target.value})}/></label></div>
-          <label className="ts-check"><input type="checkbox" checked={draft.event.enabled} onChange={e=>eventChange({enabled:e.target.checked})}/> Available in template</label>
-          <h2>Event products</h2><p>Manage the available gifts and stock in the table.</p>
-          <button onClick={manageGifts} aria-expanded={page.id==='gift'||giftTableOpen}>{giftTableOpen&&page.id!=='gift'?'Hide gift table':'Manage gifts'}</button>
-          {!!issues.length&&<ul className="ts-issues">{issues.map(x=><li key={x}>{x}</li>)}</ul>}
-        </>}
-      </aside>
+    </div>}
+    </section>}
+    {!website&&textLayer&&<div className="ts-docbar" aria-label="Text formatting">      <div className="ts-toolgroup ts-manual-format">
+        <select aria-label="Font family" disabled={!textLayer} value={textLayer?.font??'sans'} onChange={e=>change(textLayer.id,{font:e.target.value})}>{Object.entries(fontNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+        <input type="number" aria-label="Font size" min="8" max="120" disabled={!textLayer} value={textLayer?.size??''} onChange={e=>change(textLayer.id,{size:Number(e.target.value)})}/>
+        {Object.entries({bold:['B','Bold'],italic:['I','Italic'],underline:['U','Underline']}).map(([id,[label,name]])=><button key={id} className={'ts-format-'+id} aria-label={name} aria-pressed={!!textLayer?.[id]} disabled={!textLayer} onClick={()=>change(textLayer.id,{[id]:!textLayer[id]})}>{label}</button>)}
+        <Colour label="Font colour" disabled={!textLayer} value={textLayer?.fill??'#222523'} onChange={fill=>change(textLayer.id,{fill})}/>
+        <select aria-label="Align text" disabled={!textLayer} value={textLayer?.align??'left'} onChange={e=>change(textLayer.id,{align:e.target.value})}>{['left','center','right'].map(k=><option key={k} value={k}>{k==='center'?'Centre':k[0].toUpperCase()+k.slice(1)}</option>)}</select>
+      </div>
+{fit>0&&fit<textLayer.size&&<button onClick={()=>change(textLayer.id,{size:fit})}>Fit text</button>}</div>}
+    <div className={'ts-workspace ts-simple-workspace'+(!website&&(native||part||active)&&!panel?' has-selection':'')}>
       <section className="ts-preview" ref={wrap} aria-label="Canvas workspace">
-        <div className="ts-preview-top"><div><small>PAGE {shownIndex+1} OF {shownCount}</small><strong role="status">{website?guestPages[safeSiteStep].title:page.title}</strong></div>{website?<button aria-pressed={desktop} onClick={()=>setDesktop(!desktop)}>{desktop?'Show mobile':'Show desktop'}</button>:<div className='ts-actions'><button aria-pressed={desktop} onClick={()=>setDesktop(!desktop)}>{desktop?'Show mobile':'Show desktop'}</button><button aria-pressed={preview} onClick={()=>{finishInline();setPreview(!preview)}}>{preview?'Back to editing':'Preview'}</button></div>}</div>
-        <nav className="ts-stepper" aria-label="Page navigation"><button disabled={shownIndex===0} onClick={()=>navigate(shownIndex-1)}><span aria-hidden="true">‹</span> Previous</button><button disabled={shownIndex===shownCount-1} onClick={()=>navigate(shownIndex+1)}>Next <span aria-hidden="true">›</span></button></nav>
+        {website&&<button onClick={()=>setDesktop(!desktop)}>{desktop?'Mobile view':'Desktop view'}</button>}
         {!website&&page.id==='personalise'&&<div className="ts-actions ts-guest-switch" aria-label="Personalisation views"><button aria-pressed={!review} onClick={()=>{setReview(false);setNative(null);setPart(null);}}>Personalise form</button><button aria-pressed={review} onClick={()=>{setReview(true);setNative(null);setPart(null);}}>Review order screen</button></div>}
         <GuestSitePreview step={website?(safeSiteStep<siteSteps.length?safeSiteStep:-1):siteSteps.findIndex(([id])=>id===page.id)}
           onStep={website?setSiteStep:i=>{if(preview&&siteSteps[i])goTo(siteSteps[i][0])}} event={previewEvent} productId={productId} onProductChange={setProductId} theme={draft.guestTheme} photo={productImage} mobile={!desktop}
@@ -564,18 +546,11 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
             : page.useDesign||!canEditOriginal?(onAction)=><PublishedArtwork page={page} photo={productImage} welcome={page.id==='welcome'} onAction={onAction}
               renderEditor={preview?undefined:editArt} transparent/>:null}
           designHasAction={(website?guestPage:page)?.layers.some(l=>l.id==='button-copy'&&l.kind==='text'&&l.text.trim())}/>
-        {!website&&<p className="ts-hint">{preview?'Previewing this page without editor controls.':'Click to select. Click selected text to type, or drag its border to move it. Click a section background for layout settings.'}</p>}
-        {website&&<p className="ts-hint">Your draft designs and the existing site controls. No orders, stock changes or messages.</p>}
       </section>
-      <aside ref={inspector} className="ts-pane ts-properties">
-        <h2>Properties</h2>
-        {!preview&&<details className="ts-page-settings"><summary>Page settings</summary>
-          <label className="ts-check"><input type="checkbox" checked={page.useDesign} onChange={e=>changePage(p=>({...p,useDesign:e.target.checked}))}/> Show canvas design to guests</label>
-          <label>Page name<input maxLength={60} value={page.title} onChange={e=>changePage(p=>({...p,title:e.target.value}))} onBlur={()=>{if(!page.title.trim())changePage(p=>({...p,title:'Untitled page'}))}}/></label>
-          <div className="ts-actions"><button disabled={index===0} onClick={()=>movePage(-1)}>Move earlier</button><button disabled={index===draft.pages.length-1} onClick={()=>movePage(1)}>Move later</button><button disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage(true)}>Duplicate page</button><button disabled={draft.pages.length<=1||canEditOriginal} className="ts-danger" onClick={deletePage}>Remove page</button></div>
-        </details>}
-        {native&&!preview?<div className="ts-native-panel"><h3>Edit {native.slot==='start'?'button label':native.slot}</h3>
-          {(native.core||native.detail||native.giftField)&&<div className="ts-field-mapping">
+      {!website&&!panel&&(native||part||active)&&<aside ref={inspector} className="ts-pane ts-properties">
+        <button className="ts-dismiss" aria-label="Close selection controls" onClick={()=>{finishInline();select(null);setNative(null);setPart(null)}}>×</button>
+        {native&&!preview?<div className="ts-native-panel"><h3>Text</h3>
+          {(native.core||native.detail||native.giftField)&&<details className="ts-field-mapping"><summary>Field settings</summary>
             <label>Airtable column name<input aria-label="Airtable column name" maxLength={60}
               placeholder={native.core?CORE_COLUMNS[native.core]:(generatedColumn(native.text,native.detail||native.giftField)??'Type a column name')}
               value={native.airtableColumn} onChange={e=>setNative({...native,airtableColumn:e.target.value})}/></label>
@@ -584,13 +559,13 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
             {native.core==='company'&&<label className="ts-check"><input type="checkbox" checked={native.hidden} onChange={e=>setNative({...native,hidden:e.target.checked})}/> Hide Company for this event</label>}
             {native.core==='phone'&&<small>This stays a phone number for collection messages.</small>}
             {native.core==='email'&&<small>This stays an email address so one guest can’t claim twice.</small>}
-          </div>}
+          </details>}
           {!native.slot.endsWith('-placeholder')&&<>
             <Colour label="Selected text colour" value={copyStyle.color??draft.guestTheme.text} onChange={color=>updateCopyStyle({color})}/>
             <div className="ts-fields"><label>Text size<input type="number" min="8" max="90" value={copyStyle.fontSize??''} placeholder="Default" onChange={e=>updateCopyStyle({fontSize:e.target.value===''?null:Number(e.target.value)})}/></label>
               <label>Text alignment<select value={copyStyle.align??''} onChange={e=>updateCopyStyle({align:e.target.value})}><option value="">Default</option><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
-              <label>Horizontal offset<input type="number" min="-120" max="120" value={copyStyle.x} onChange={e=>updateCopyStyle({x:Number(e.target.value)})}/></label>
-              <label>Vertical offset<input type="number" min="-120" max="120" value={copyStyle.y} onChange={e=>updateCopyStyle({y:Number(e.target.value)})}/></label></div>
+              <details><summary>Position</summary><label>Horizontal offset<input type="number" min="-120" max="120" value={copyStyle.x} onChange={e=>updateCopyStyle({x:Number(e.target.value)})}/></label>
+              <label>Vertical offset<input type="number" min="-120" max="120" value={copyStyle.y} onChange={e=>updateCopyStyle({y:Number(e.target.value)})}/></label></details></div>
             <button onClick={()=>changePage(p=>{const copyStyles={...p.copyStyles};delete copyStyles[native.slot];return {...p,copyStyles};})}>Reset text formatting</button>
           </>}
           <div className="ts-actions">{(native.core||native.detail||native.giftField)&&<button className="ts-primary" onClick={()=>saveSlot()}>Save Airtable mapping</button>}<button onClick={()=>setNative(null)}>Done</button></div>
@@ -635,7 +610,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
           <div className="ts-actions ts-align"><button onClick={()=>change(active.id,center(active,'x'))}>Centre across</button><button onClick={()=>change(active.id,center(active,'y'))}>Centre down</button><button onClick={()=>change(active.id,center(active))}>Centre both</button></div>
           <div className="ts-actions"><button onClick={()=>order(1)}>Bring forward</button><button onClick={()=>order(-1)}>Send back</button><button onClick={()=>add(active.kind,active,true)}>Duplicate</button><button className="ts-danger" onClick={remove}>Delete</button></div>
         </>:<p>{preview?'Return to editing to change the design.':'Click page text, or choose an item in Layers.'}</p>}
-      </aside>
+      </aside>}
     </div>
   </div></EditHistory.Provider>;
 }
