@@ -1,3 +1,4 @@
+import IconButton from './studio-icon-button';
 import Colour,{EditHistory} from './studio-colour';
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {seed,otherPages} from './template-pages';
@@ -433,9 +434,8 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     <header className="ts-simple-bar"><div className="ts-simple-title">{onBack&&<button onClick={onBack}>Back to queue</button>}<h1>Event Studio</h1>
       <small role="status">{saveState==='saved'?'Saved locally':saveState==='saving'?'Saving…':'Export a backup'}</small></div>
 
-      {!website&&<><button onClick={undo} disabled={!past.length}>Undo</button><button onClick={redo} disabled={!future.length}>Redo</button>
-      <select aria-label="Add to page" value="" onChange={e=>{const kind=e.target.value;closePanel();if(kind==='page')addPage();else if(kind==='image')choosePicture();else add(kind)}}><option value="" disabled>＋ Add</option>
-        <option value="text">Text</option><option value="image">Image</option><option value="shape">Shape</option><option value="page" disabled={draft.pages.length>=MAX_PAGES}>Page</option></select>
+      {!website&&<><div className="ts-icon-group"><IconButton label="Undo" onClick={undo} disabled={!past.length}/><IconButton label="Redo" onClick={redo} disabled={!future.length}/></div>
+      <div className="ts-icon-group"><IconButton label="Add text" onClick={()=>{closePanel();add('text')}}/><IconButton label="Add image" onClick={()=>{closePanel();choosePicture()}}/></div>
       <select aria-label="Settings" value={panel||''} onChange={e=>setPanel(e.target.value||null)}><option value="">Settings</option>
         {['Page settings','Appearance','Layers','Guest questions','Gifts','Event setup','Airtable setup','Template files'].map(v=><option key={v}>{v}</option>)}</select></>}
       <button className="ts-primary" onClick={()=>{if(website){const id=guestPages[safeSiteStep]?.id;if(id)goTo(id);setWebsite(false);setPreview(false)}else openWebsite()}}>{website?'Back to editing':'Guest preview'}</button>
@@ -480,7 +480,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
 </>}
       {panel==='Layers'&&<>          <div className="ts-layers">{[...page.layers].reverse().map(l=><button key={l.id} aria-pressed={selected===l.id} onClick={()=>{closePanel();setNative(null);setPart(null);select(l.id);setPreview(false);if(!page.useDesign)changePage(p=>({...p,useDesign:true}));}}>{l.name||l.kind}<small>{l.kind}</small></button>)}</div>
 </>}
-      {panel==='Page settings'&&<>        
+      {panel==='Page settings'&&<><button disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage()}>Add page</button>        
           <label className="ts-check"><input type="checkbox" checked={page.useDesign} onChange={e=>changePage(p=>({...p,useDesign:e.target.checked}))}/> Show canvas design to guests</label>
           <label>Page name<input maxLength={60} value={page.title} onChange={e=>changePage(p=>({...p,title:e.target.value}))} onBlur={()=>{if(!page.title.trim())changePage(p=>({...p,title:'Untitled page'}))}}/></label>
           <div className="ts-actions"><button disabled={index===0} onClick={()=>movePage(-1)}>Move earlier</button><button disabled={index===draft.pages.length-1} onClick={()=>movePage(1)}>Move later</button><button disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage(true)}>Duplicate page</button><button disabled={draft.pages.length<=1||canEditOriginal} className="ts-danger" onClick={deletePage}>Remove page</button></div>
@@ -544,6 +544,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
           coreDetails={draft.coreDetails} detailFields={fields.filter(f=>f.label.trim())} sections={visiblePage?.sections} sectionOrder={visiblePage?.sectionOrder} studioReview={!website&&page.id==='personalise'&&review}
           onSection={!website&&!preview?selectPart:undefined} onGift={!website&&!preview&&page.id==='gift'?editGiftFromPage:undefined}
           selectedSection={part?.id} selectedCopy={native?.slot} onCopy={!website&&!preview?editSlot:undefined}
+          onBackdrop={!website?()=>{finishInline();select(null);setNative(null);setPart(null);setWallScope('page');setPanel('Appearance')}:undefined}
           onCopyBox={(slot,changes,gesture)=>grouped(gesture,()=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[slot]:cleanCopyStyle({...p.copyStyles?.[slot],...changes})}})))}
           renderDesign={website
             ? guestPage&&(guestPage.useDesign||safeSiteStep>=siteSteps.length)?(onAction)=><PublishedArtwork page={guestPage} photo={productImage} welcome={safeSiteStep===0} onAction={onAction} transparent/>:null

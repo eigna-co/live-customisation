@@ -1290,7 +1290,7 @@ export default function App() {
 
 // A colour-only preview using the actual customer screen components.
 // Never mount App here: it polls live stock and can submit real redemptions.
-export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,renderDesign,designHasAction,copy,onCopy,selectedCopy,selectedSection,onCopyBox,wallpaper,backgroundOverride,copyStyles,sections,sectionOrder,onSection,onGift,studioReview=false,detailFields=[],coreDetails={},productId,onProductChange}) {
+export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,renderDesign,designHasAction,copy,onCopy,selectedCopy,selectedSection,onCopyBox,onBackdrop,wallpaper,backgroundOverride,copyStyles,sections,sectionOrder,onSection,onGift,studioReview=false,detailFields=[],coreDetails={},productId,onProductChange}) {
   const previewFonts=INITIAL_GIFTS[0].personalisation.fonts;
   const toGift=p=>({...p,detailFields:(p.detailFields??[]).filter(f=>f.label.trim()),studioProduct:true,remaining:Math.min(p.daily,p.total),eventClosed:false,
     blurb:[p.description,p.method].filter(Boolean).join(' · '),samplePlaceholder:'Alex',
@@ -1321,7 +1321,11 @@ export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,rend
   ];
   return <GuestPreviewContext.Provider value={{photo,dateLabel,customHeader:!!renderDesign,copy,onCopy,selectedCopy,selectedSection,onCopyBox,copyStyles,sections,sectionOrder,onSection,onGift}}>
     <div className={'ts-guest-stage'+(mobile?'':' ts-guest-desktop')} style={{...variables,background:theme.frame}} onClickCapture={e=>{if(e.target.closest('a'))e.preventDefault()}}>
-      <div className="ts-guest-frame" style={{backgroundColor:backgroundOverride??theme.background,color:theme.text,...wallpaperStyle(wallpaper)}} data-preview-screen={step}>
+      <div className="ts-guest-frame" style={{backgroundColor:backgroundOverride??theme.background,color:theme.text,...wallpaperStyle(wallpaper)}} data-preview-screen={step}
+        onClick={onBackdrop?e=>{
+          if(e.defaultPrevented||e.target.closest('button,a,input,textarea,select,label,[contenteditable],[data-site-copy],[data-guest-section],.ts-layer,.ts-edit-stage'))return;
+          if(e.target===e.currentTarget||!e.target.textContent.trim()||Array.from(e.target.childNodes).every(n=>n.nodeType!==3||!n.textContent.trim()))onBackdrop();
+        }:undefined}>
         <GuestLayout step={step} screen={screens[step]} start={()=>onStep(1)} designHasAction={designHasAction}
           renderDesign={renderDesign} renderStart={()=><Btn onClick={()=>onStep(1)}><GuestCopy slot="start">Start →</GuestCopy></Btn>}
           pips={step>=1&&step<=3?<div style={{paddingBottom:mobile?16:24,flexShrink:0}}><ProgressPips step={step} total={4}/></div>:<div style={{height:16,flexShrink:0}}/>}/>

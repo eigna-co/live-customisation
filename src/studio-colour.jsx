@@ -1,3 +1,4 @@
+import IconButton from './studio-icon-button';
 import React,{createContext,useContext,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 
@@ -58,6 +59,6 @@ export default function Colour({label,value,onChange,disabled=false}){
         <button type="button" aria-label="Add custom colour" onClick={()=>{setCustom(true);setRecent(list=>[value,...list.filter(c=>c!==value)].slice(0,4))}}>+</button>
         {typeof window.EyeDropper==='function'&&<button type="button" onClick={sample} aria-label="Eyedropper" title="Eyedropper">⌖</button>}
         {recent.map(c=><button type="button" key={c} aria-label={'Use '+c} style={{background:c}} onClick={()=>pick(c)}/>)}
-        </div><div className="ts-picker-history"><button type="button" onClick={history.undo} disabled={!history.canUndo}>Undo</button><button type="button" onClick={history.redo} disabled={!history.canRedo}>Redo</button></div><button type="button" className="ts-close-picker" onClick={()=>dialog.current.close()}>Done</button>
+        </div><div className="ts-picker-history"><IconButton label="Undo" onClick={history.undo} disabled={!history.canUndo}/><IconButton label="Redo" onClick={history.redo} disabled={!history.canRedo}/></div><button type="button" className="ts-close-picker" onClick={()=>dialog.current.close()}>Done</button>
       </section></div></dialog>,document.body)}</div>;
 }
