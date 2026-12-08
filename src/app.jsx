@@ -297,6 +297,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
   const hintId = `${inputId}-hint`;
   const fieldPlaceholder=useGuestCopy(copyName+'-placeholder',placeholder);
   const view=useContext(GuestPreviewContext);
+  const editing=!!view?.onCopy;
   return (
     <div style={{ marginBottom: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -308,7 +309,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
         </label>
         {maxLength && (
           <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--fg-dim)' }}>
-            {value.length}/{maxLength}
+            {editing?0:value.length}/{maxLength}
           </span>
         )}
       </div>
@@ -317,7 +318,9 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
         borderBottom: `1px solid ${focused ? 'var(--accent)' : 'var(--line)'}`,
         transition: 'border-color .2s',
       }}>
-        <input
+        {editing?<div id={inputId} style={{padding:'8px 0',fontFamily:'var(--display)',fontSize:18,fontWeight:500,color:'var(--fg-dim)'}}>
+          <GuestCopy slot={copyName+'-placeholder'} fallback={fieldPlaceholder??''}>{fieldPlaceholder||'Edit placeholder'}</GuestCopy>
+        </div>:<input
           id={inputId} name={name}
           type={type} value={value} onChange={e => onChange(e.target.value)}
           placeholder={fieldPlaceholder} maxLength={maxLength}
@@ -330,8 +333,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
             color: 'var(--fg)', fontFamily: 'var(--display)', fontSize: 18, fontWeight: 500,
             padding: '8px 0', letterSpacing: -0.1,
           }}
-        />
-        {view?.onCopy&&<div><GuestCopy slot={copyName+'-placeholder'} fallback={fieldPlaceholder??''}>{fieldPlaceholder||'Edit placeholder'}</GuestCopy></div>}
+        />}
         {rightAdornment && <div style={{ position: 'absolute', right: 0, top: 8 }}>{rightAdornment}</div>}
       </div>
       {hint && (
