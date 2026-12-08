@@ -3,7 +3,7 @@ import {GuestPreviewContext,GuestText as GuestCopy,GuestSection,GuestSections,us
 import {EngravingPhoto} from './engraving-placement';
 import GuestLayout,{SITE_IDS,guestVariables} from './guest-layout';
 import {PublishedArtwork} from './guest-artwork';
-import {cleanDraft,pageColour,wallpaperFor,wallpaperStyle} from './template-model';
+import {FONTS,cleanDraft,pageColour,wallpaperFor,wallpaperStyle} from './template-model';
 import siteTemplate from './published-site.json';
 import EVENT from '../firebase-functions/event-config.json';
 import { validatePersonalisation } from '../firebase-functions/personalisation';
@@ -300,6 +300,7 @@ function Field({ label, name, value, onChange, onBlur, placeholder, type = 'text
   const fieldPlaceholder=useGuestCopy(copyName+'-placeholder',placeholder);
   const view=useContext(GuestPreviewContext);
   const editing=!!view?.onCopy;
+  const inputStyle=view?.copyStyles?.[copyName+'-placeholder'];
   return (
     <div style={{ marginBottom: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -336,6 +337,7 @@ function Field({ label, name, value, onChange, onBlur, placeholder, type = 'text
             width: '100%', minWidth: 0, border: 'none', outline: 'none', background: 'transparent',
             color: 'var(--fg)', fontFamily: 'var(--display)', fontSize: 18, fontWeight: 500,
             padding: '8px 0', letterSpacing: -0.1,
+            ...(inputStyle?.font?{fontFamily:FONTS[inputStyle.font]}:{}),...(inputStyle?.fontSize?{fontSize:inputStyle.fontSize}:{}),...(inputStyle?.color?{color:inputStyle.color}:{}),
           }}
         />}
         {rightAdornment && <div style={{ position: 'absolute', right: 0, top: 8 }}>{rightAdornment}</div>}

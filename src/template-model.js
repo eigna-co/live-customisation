@@ -1,5 +1,5 @@
 const {engravingPlacement}=require('../firebase-functions/engraving-placement');
-const {draftDetailFields,draftCoreDetails}=require('../firebase-functions/detail-fields');
+const {fixedContactSlot,draftDetailFields,draftCoreDetails}=require('../firebase-functions/detail-fields');
 const WIDTH = 420;
 const HEIGHT = 620;
 const MAX_LAYERS = 40;
@@ -88,7 +88,7 @@ function cleanSection(s={}){
 }
 const validSlot=k=>typeof k==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(k)&&!['constructor','prototype'].includes(k);
 function cleanCopyStyle(s={}){
-  return {...(Number.isFinite(s.width)?{width:integer(s.width,120,16,1200)}:{}),color:colour(s.color,null),fontSize:integer(s.fontSize,null,8,90),
+  return {...(Object.hasOwn(FONTS,s.font)?{font:s.font}:{}),...(Number.isFinite(s.width)?{width:integer(s.width,120,16,1200)}:{}),color:colour(s.color,null),fontSize:integer(s.fontSize,null,8,90),
     x:integer(s.x,0,-120,120),y:integer(s.y,0,-120,120),
     align:['left','center','right'].includes(s.align)?s.align:null};
 }
@@ -99,7 +99,7 @@ function cleanPage(input, index, ids) {
     id:safeId(page.id,'page-'+(index+1),ids), title:str(page.title,60,'Page '+(index+1)).trim() || 'Page '+(index+1),
     background:colour(page.background,NEUTRAL_THEME.background), backgroundOverride:colour(page.backgroundOverride,null),
     useDesign:page.useDesign===true, wallpaper:cleanWallpaper(page.wallpaper,{inherit:true}),
-    copy:Object.fromEntries(Object.entries(page.copy??{}).filter(([k,v])=>validSlot(k)&&typeof v==='string').slice(0,120).map(([k,v])=>[k,str(v,500)])),
+    copy:Object.fromEntries(Object.entries(page.copy??{}).filter(([k,v])=>validSlot(k)&&!fixedContactSlot(k)&&typeof v==='string').slice(0,120).map(([k,v])=>[k,str(v,500)])),
     copyStyles:Object.fromEntries(Object.entries(page.copyStyles??{}).filter(([k,v])=>validSlot(k)&&v&&typeof v==='object').slice(0,120).map(([k,v])=>[k,cleanCopyStyle(v)])),
     sections:Object.fromEntries((SECTION_IDS[page.id]??[]).filter(k=>page.sections?.[k]&&typeof page.sections[k]==='object').map(k=>[k,cleanSection(page.sections[k])])),
     sectionOrder:(Array.isArray(page.sectionOrder)?page.sectionOrder:[]).filter((k,i,a)=>(SECTION_IDS[page.id]??[]).includes(k)&&a.indexOf(k)===i),

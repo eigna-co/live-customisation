@@ -1,17 +1,18 @@
 import React,{createContext,useContext} from 'react';
-import {wallpaperStyle} from './template-model';
+import {fixedContactSlot} from '../firebase-functions/detail-fields';
+import {FONTS,wallpaperStyle} from './template-model';
 
 export const GuestPreviewContext=createContext(null);
 export function useGuestCopy(slot,fallback){
   const view=useContext(GuestPreviewContext);
-  return view?.copy?.[slot]??fallback;
+  return fixedContactSlot(slot)?fallback:(view?.copy?.[slot]??fallback);
 }
 export function GuestText({slot,children,fallback,values={}}){
   const view=useContext(GuestPreviewContext);
   const original=fallback??(typeof children==='string'?children:'');
-  const custom=view?.copy?.[slot];
+  const custom=fixedContactSlot(slot)?undefined:view?.copy?.[slot];
   const value=custom==null?children:custom.replace(/\{([a-z]+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);
-  const c=view?.copyStyles?.[slot],style=c?{color:c.color??undefined,fontSize:c.fontSize??undefined,
+  const c=view?.copyStyles?.[slot],style=c?{fontFamily:FONTS[c.font],color:c.color??undefined,fontSize:c.fontSize??undefined,
     ...(c.x||c.y?{position:'relative',left:c.x,top:c.y}:{}),
     ...(c.align?{display:'inline-block',width:'100%',textAlign:c.align}:{}),
     ...(c.width?{display:'inline-block',width:c.width,maxWidth:'100%'}:{})}:undefined;
@@ -34,6 +35,7 @@ function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){
   const box=React.useRef(null),drag=React.useRef(null);
   const begin=e=>{
     e.preventDefault();e.stopPropagation();
+    if(fixedContactSlot(slot)){onCopy(slot,source);return}
     if(!selected){onCopy(slot,source);if(e.key!=='Enter')return}
     initial.current=source;session.current={};
     setEditing(true);
@@ -60,7 +62,7 @@ function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){
       onLostPointerCapture={()=>{drag.current=null}} onClick={e=>{e.preventDefault();e.stopPropagation()}}/>;
   };
   return <span ref={box} className={'ts-copy-box'+(selected?' is-selected':'')} style={style} data-site-copy={slot}>
-    {!editing?<span key="display" className="ts-copy-display" title={selected?'Click to type':'Select text box'}
+    {!editing?<span key="display" className="ts-copy-display" title={fixedContactSlot(slot)?'Style contact field':selected?'Click to type':'Select text box'}
       onClick={begin} onKeyDown={e=>{if(e.key==='Enter'||e.key===' ')begin(e)}} tabIndex={0}>{value||'Edit text'}</span>:
     <span key="editor" ref={node} className="ts-copy-input" contentEditable="plaintext-only"
     role="textbox" aria-label={'Edit '+slot} aria-multiline="true" suppressContentEditableWarning

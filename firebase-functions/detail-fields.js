@@ -48,8 +48,11 @@ function guestDetailValues(fields,raw){
   return values;
 }
 const CORE_COLUMNS=Object.freeze({name:'Name',company:'Company',email:'Email',phone:'Phone'});
+// Contact fields are permanent. Older templates may contain wording or reporting aliases.
+const fixedContactSlot=slot=>/^(name|phone|email)-(label|placeholder|hint)$/.test(slot);
 function draftCoreDetails(raw){
   return Object.fromEntries(Object.keys(CORE_COLUMNS).flatMap(key=>{
+    if(key!=='company')return [];
     const v=raw?.[key];if(!v||typeof v!=='object')return [];
     return [[key,{label:typeof v.label==='string'?v.label.trim().slice(0,60):'',
       airtableColumn:typeof v.airtableColumn==='string'?v.airtableColumn.trim().slice(0,60):'',
@@ -72,4 +75,4 @@ function mirrorDetailValues(order){
   }
   return fields;
 }
-module.exports={CORE_COLUMNS,draftCoreDetails,approvedCoreDetails,validColumn,MAX_DETAIL_FIELDS,MAX_VALUE,draftDetailFields,approvedDetailFields,publicDetailFields,guestDetailValues,mirrorDetailValues,generatedColumn};
+module.exports={fixedContactSlot,CORE_COLUMNS,draftCoreDetails,approvedCoreDetails,validColumn,MAX_DETAIL_FIELDS,MAX_VALUE,draftDetailFields,approvedDetailFields,publicDetailFields,guestDetailValues,mirrorDetailValues,generatedColumn};

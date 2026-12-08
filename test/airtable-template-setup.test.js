@@ -87,13 +87,13 @@ test('approved additional gift and new guest answer reach the staging order in o
   assert.equal(db.rows.get(paths.root+'/inventory/adaptor'),undefined);
 });
 
-test('a core phone label can route answers to a new column and Company can be removed without deleting core history',async()=>{
+test('legacy contact aliases are ignored and Company can be hidden without deleting history',async()=>{
   const schema=stub('singleLineText');
   schema.fields.push({name:'Phone',type:'phoneNumber'},{name:'Company',type:'singleLineText'});
-  const changed={...draft,coreDetails:{phone:{label:'WhatsApp number',airtableColumn:'Event WhatsApp'},company:{hidden:true}}};
+  const changed={...draft,coreDetails:{name:{label:'Alias',airtableColumn:'Guest alias',hidden:true},email:{label:'Work contact',airtableColumn:'Email alias',hidden:true},phone:{label:'WhatsApp number',airtableColumn:'Event WhatsApp'},company:{hidden:true}}};
   const prepared=await setupAirtableTemplate({draft:changed,config,baseId,tableId,token:'test-only',...schema,apply:true});
-  assert.equal(prepared.plan.find(f=>f.coreKey==='phone').action,'create');
-  assert.ok(schema.fields.some(x=>x.name==='Event WhatsApp'));
+  assert.deepEqual(prepared.plan.filter(f=>['phone','email','name'].includes(f.coreKey)),[]);
+  assert.ok(!schema.fields.some(x=>x.name==='Event WhatsApp'));
   assert.ok(schema.fields.some(x=>x.name==='Phone'));
   assert.ok(schema.fields.some(x=>x.name==='Company'));
   const db=fakeDb();
@@ -110,7 +110,11 @@ test('a core phone label can route answers to a new column and Company can be re
     fetchImpl:async(_,opts)=>{if(!opts.method)return {ok:true,json:async()=>({records:[]})};
       posted=JSON.parse(opts.body).fields;return {ok:true,json:async()=>({id:'recTestCore'})};}});
   assert.equal(posted.Phone,phone);
-  assert.equal(posted['Event WhatsApp'],phone);
+  assert.equal(posted['Event WhatsApp'],undefined);
+  assert.equal(posted.Name,'Sample Guest');
+  assert.equal(posted.Email,email);
+  assert.equal(posted['Guest alias'],undefined);
+  assert.equal(posted['Email alias'],undefined);
   assert.equal(posted.Company,undefined);
   assert.equal(posted['Guest - Which team'],'Logistics');
   assert.ok(!(await orderRef.get()).data().company);
@@ -127,7 +131,7 @@ test('an explicit new destination wins over a previously generated custom column
   assert.deepEqual(schema.fields.map(f=>f.name),['Gift','Guest - Which team','Event crew']);
   const unchanged=await setupAirtableTemplate({...opts,draft:changed,config:{...config,detailFields:fresh.detailFields}});
   assert.equal(unchanged.plan[0].action,'reuse');
-  const collision={...changed,coreDetails:{phone:{label:'Mobile',airtableColumn:'Event crew'}}};
+  const collision={...changed,coreDetails:{company:{label:'Company',airtableColumn:'Event crew'}}};
   await assert.rejects(()=>setupAirtableTemplate({...opts,draft:collision}),/Pick a different text column|Multiple guest questions/);
 });
 

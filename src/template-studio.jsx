@@ -3,7 +3,7 @@ import Colour,{EditHistory} from './studio-colour';
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {seed,otherPages} from './template-pages';
 import {GuestSitePreview} from './app';
-import {MAX_DETAIL_FIELDS,generatedColumn,CORE_COLUMNS,draftCoreDetails} from '../firebase-functions/detail-fields';
+import {fixedContactSlot,MAX_DETAIL_FIELDS,generatedColumn,CORE_COLUMNS,draftCoreDetails} from '../firebase-functions/detail-fields';
 import {DEFAULT_POSITION} from '../firebase-functions/engraving-placement';
 import StudioGiftsTable from './studio-gifts-table';
 import {Artwork,PublishedArtwork,textStyle} from './guest-artwork';
@@ -406,7 +406,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     text=text.slice(0,limit);
     const selection={slot,text,core:core||null,detail:detail?.id,giftField:giftField?.id,giftId:giftField?draftProduct.id:null,airtableColumn:saved?.airtableColumn??'',required:!!saved?.required,hidden:!!saved?.hidden};
     setNative(current=>typing&&current?.slot===slot?{...current,text}:selection);
-    if(typing&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
+    if(typing&&!fixedContactSlot(slot)&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
     return limit;
   };
   const selectPart=(id,label,optional)=>{closePanel();finishInline();select(null);setNative(null);setPart({id,label,optional});};
@@ -580,7 +580,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
       {!website&&!panel&&(native||part||active)&&<aside ref={inspector} className="ts-pane ts-properties">
         <button className="ts-dismiss" aria-label="Close selection controls" onClick={()=>{finishInline();select(null);setNative(null);setPart(null)}}>×</button>
         {native&&!preview?<div className="ts-native-panel"><h3>Text</h3>
-          {(native.core||native.detail||native.giftField)&&<details className="ts-field-mapping"><summary>Field settings</summary>
+          {!fixedContactSlot(native.slot)&&(native.core||native.detail||native.giftField)&&<details className="ts-field-mapping"><summary>Field settings</summary>
             <label>Airtable column name<input aria-label="Airtable column name" maxLength={60}
               placeholder={native.core?CORE_COLUMNS[native.core]:(generatedColumn(native.text,native.detail||native.giftField)??'Type a column name')}
               value={native.airtableColumn} onChange={e=>updateMapping({...native,airtableColumn:e.target.value})}/></label>
@@ -590,7 +590,9 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
             {native.core==='phone'&&<small>This stays a phone number for collection messages.</small>}
             {native.core==='email'&&<small>This stays an email address so one guest can’t claim twice.</small>}
           </details>}
-          {!native.slot.endsWith('-placeholder')&&<>
+          {(fixedContactSlot(native.slot)||!native.slot.endsWith('-placeholder'))&&<>
+            {fixedContactSlot(native.slot)&&<small>Required contact field · style only</small>}
+            <label>Font<select aria-label="Text font" value={copyStyle.font||''} onChange={e=>updateCopyStyle({font:e.target.value})}><option value="">Default</option>{Object.entries(fontNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
             <Colour label="Selected text colour" value={copyStyle.color??draft.guestTheme.text} onChange={color=>updateCopyStyle({color})}/>
             <div className="ts-fields"><label>Text size<input type="number" min="8" max="90" value={copyStyle.fontSize??''} placeholder="Default" onChange={e=>updateCopyStyle({fontSize:e.target.value===''?null:Number(e.target.value)})}/></label>
               <label>Text alignment<select value={copyStyle.align??''} onChange={e=>updateCopyStyle({align:e.target.value})}><option value="">Default</option><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
