@@ -99,8 +99,8 @@ function fittingTextSize(layer) {
   }finally{probe.remove()}
 }
 
-export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}) {
-  const [draft,setDraft]=useState(initial), draftRef=useRef(draft);
+export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,publication,onPublish}) {
+  const [draft,setDraft]=useState(()=>publication?.draft?cleanDraft(publication.draft,otherPages):initial()), draftRef=useRef(draft);
   const [pageId,setPageId]=useState(draft.pages[0].id),[selected,select]=useState(null),[preview,setPreview]=useState(false);
   const [website,setWebsite]=useState(startInWebsite),[siteStep,setSiteStep]=useState(0),[desktop,setDesktop]=useState(false);
   const [native,setNative]=useState(null),[part,setPart]=useState(null),[review,setReview]=useState(false);
@@ -113,6 +113,9 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const [wallScope,setWallScope]=useState('all');
   const wallFile=useRef(null),wallTarget=useRef(null);
   const [inline,setInline]=useState(null),inlineRef=useRef(null);
+  const revision=useRef(publication?.revision??'');
+  const pendingSave=useRef(false);
+  const [saving,setSaving]=useState(false);
   const [saved,setSaved]=useState(()=>JSON.stringify(draft));
   const [pendingText,setPendingText]=useState(false),[leaveAction,setLeaveAction]=useState(null);
   const dirty=React.useMemo(()=>JSON.stringify(draft)!==saved,[draft,saved])||pendingText;
@@ -286,17 +289,22 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     window.addEventListener('beforeunload',warn);
     return ()=>window.removeEventListener('beforeunload',warn);
   },[dirty]);
-  function saveDraft(){
+  async function saveDraft(){
+    if(pendingSave.current)return false;
     finishInline();
     try{
       const snapshot=JSON.stringify(draftRef.current);
-      localStorage.setItem(key,snapshot);
+      if(onPublish){
+        pendingSave.current=true;setSaving(true);
+        const result=await onPublish(JSON.parse(snapshot),revision.current);
+        revision.current=result.revision;
+      }else localStorage.setItem(key,snapshot);
       setSaved(snapshot);
-      return true;
-    }catch{
-      setMessage('Could not save in this browser. Export your template from Settings to keep a copy.');
+      return snapshot===JSON.stringify(draftRef.current);
+    }catch(error){
+      setMessage(onPublish?(error.message||'Live save failed. Please retry.'):'Could not save in this browser. Export your template from Settings to keep a copy.');
       return false;
-    }
+    }finally{pendingSave.current=false;setSaving(false);}
   }
   function leaving(action){
     finishInline();
@@ -479,20 +487,20 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const choosePicture=()=>{replace.current={pageId:page.id};file.current.click();};
   return <EditHistory.Provider value={{run:grouped,undo,redo,canUndo:!!past.length,canRedo:!!future.length}}><div className={'ts'+(preview||website?' ts-preview-mode':'')} onKeyDown={shortcut}><style>{studioStyles}</style>
     <header className="ts-simple-bar"><div className="ts-simple-title">{onBack&&<button onClick={()=>leaving(onBack)}>Back to queue</button>}<h1>Event Studio</h1>
-      <small role="status">{dirty?'Unsaved changes':'Saved locally'}</small></div>
+      <small role="status">{saving?'Saving…':dirty?'Unsaved changes':onPublish?(revision.current?'Saved live':'Ready to publish'):'Saved locally'}</small></div>
 
       {!website&&<><div className="ts-icon-group"><IconButton label="Undo" onClick={undo} disabled={!past.length}/><IconButton label="Redo" onClick={redo} disabled={!future.length}/></div>
       <div className="ts-icon-group"><IconButton disabled={detailsOnly} label="Add text" onClick={()=>{closePanel();add('text')}}/><IconButton disabled={detailsOnly} label="Add image" onClick={()=>{closePanel();choosePicture()}}/></div>
       <select aria-label="Settings" value={panel||''} onChange={e=>setPanel(e.target.value||null)}><option value="">Settings</option>
         {['Page settings','Appearance','Layers','Gifts','Event setup','Airtable setup','Template files'].filter(v=>!detailsOnly||!['Page settings','Layers'].includes(v)).map(v=><option key={v}>{v}</option>)}</select></>}
-      {!website&&<button type="button" className="ts-primary" disabled={!dirty} onClick={saveDraft}>Save</button>}
+      {!website&&<button type="button" className="ts-primary" disabled={saving||(!dirty&&(!onPublish||revision.current))} onClick={saveDraft}>Save</button>}
       <button className="ts-primary" onClick={()=>{if(website){const id=guestPages[safeSiteStep]?.id;if(id)goTo(id);setWebsite(false);setPreview(false)}else openWebsite()}}>{website?'Back to editing':'Guest preview'}</button>
     </header>
     {leaveAction&&<dialog className="ts-save-reminder" aria-labelledby="ts-leave-heading" ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setLeaveAction(null)}>
       <h2 id="ts-leave-heading">Save your changes?</h2><p>Your edits haven’t been saved in this browser.</p>
       <div className="ts-actions"><button autoFocus onClick={()=>setLeaveAction(null)}>Keep editing</button>
         <button onClick={()=>{setLeaveAction(null);leaveAction()}}>Continue without saving</button>
-        <button className="ts-primary" onClick={()=>{if(saveDraft()){setLeaveAction(null);leaveAction()}}}>Save and continue</button></div>
+        <button className="ts-primary" disabled={saving} onClick={async()=>{if(await saveDraft()){setLeaveAction(null);leaveAction()}}}>Save and continue</button></div>
     </dialog>}
 
     <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload product photo file" ref={productFile} onChange={uploadProductPhoto}/>

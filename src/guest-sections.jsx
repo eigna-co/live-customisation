@@ -7,27 +7,27 @@ export function useGuestCopy(slot,fallback){
   const view=useContext(GuestPreviewContext);
   return fixedContactSlot(slot)?fallback:(view?.copy?.[slot]??fallback);
 }
-export function GuestText({slot,children,fallback,values={}}){
+export function GuestText({slot,children,fallback,values={},format}){
   const view=useContext(GuestPreviewContext);
   const original=fallback??(typeof children==='string'?children:'');
   const custom=fixedContactSlot(slot)||navigationSlot(slot)?undefined:view?.copy?.[slot];
-  const value=custom==null?children:custom.replace(/\{([a-z]+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);
+  const value=format?format(custom??original):custom==null?children:custom.replace(/\{([a-z]+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);
   const c=view?.copyStyles?.[slot],style=c?{fontFamily:FONTS[c.font],color:c.color??undefined,fontSize:c.fontSize??undefined,
     ...(c.x||c.y?{position:'relative',left:c.x,top:c.y}:{}),
     ...(c.align?{display:'inline-block',width:'100%',textAlign:c.align}:{}),
     ...(c.width?{display:'inline-block',width:c.width,maxWidth:'100%'}:{})}:undefined;
   if(!view?.onCopy)return style||custom!=null?<span style={{...style,whiteSpace:'pre-wrap'}}>{value}</span>:value;
-  return <EditableCopy key={slot} {...{slot,style,value}} source={custom??original} onCopy={view.onCopy} selected={view.selectedCopy===slot} onBox={navigationSlot(slot)?undefined:view.onCopyBox}/>;
+  return <EditableCopy key={slot} {...{slot,style,value}} format={format} source={custom??original} onCopy={view.onCopy} selected={view.selectedCopy===slot} onBox={navigationSlot(slot)?undefined:view.onCopyBox}/>;
 }
 
-function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){
+function EditableCopy({slot,style,value,source,onCopy,selected,onBox,format}){
   const [editing,setEditing]=React.useState(false);
   const node=React.useRef(null);
   const initial=React.useRef(''),session=React.useRef(null);
   React.useLayoutEffect(()=>{
     if(!editing)return;
     const el=node.current;
-    el.textContent=initial.current;
+    if(!format)el.textContent=initial.current;
     el.focus({preventScroll:true});
     const selection=window.getSelection();
     selection.selectAllChildren(el);
@@ -76,7 +76,7 @@ function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){
       }
     }}
     onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'||(e.key==='Enter'&&(e.ctrlKey||e.metaKey))){e.preventDefault();e.currentTarget.blur()}}}
-    onBlur={()=>setEditing(false)}/>}
+    onBlur={()=>setEditing(false)}>{format?format(initial.current):null}</span>}
     {onBox&&selected&&!editing&&['edge-top','edge-bottom','edge-left','edge-right','top-left','top-right','bottom-left','bottom-right'].map(frame)}
     </span>;
 }

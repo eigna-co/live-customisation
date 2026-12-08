@@ -1,3 +1,4 @@
+const {loadStudio,saveStudio,guestDesign}=require('./live-studio');
 const crypto = require('node:crypto');
 const config = require('./event-config.json');
 const { _test: validation } = require('./redemption');
@@ -139,11 +140,22 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
 
   return async event => {
     if (event.httpMethod !== 'POST') return { ...reply(405, { error: 'Method not allowed' }), headers: { ...headers, Allow: 'POST' } };
-    if (!event.body || Buffer.byteLength(event.body) > 10000) return reply(400, { error: 'Invalid request' });
+    if (!event.body || Buffer.byteLength(event.body) > 8*1024*1024+1024) return reply(400, { error: 'Invalid request' });
     let request;
     try { request = JSON.parse(event.body); } catch { return reply(400, { error: 'Invalid JSON' }); }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return reply(400, { error: 'Invalid request' });
     try {
+      if(request.action==='save-studio'){
+        await staff(event);
+        return reply(200,await saveStudio(getDb(),paths.root,request,fail));
+      }
+      if(Buffer.byteLength(event.body)>10000)return reply(400,{error:'Invalid request'});
+      if(request.action==='load-studio'||request.action==='get-live-design'){
+        const editing=request.action==='load-studio';
+        if(editing)await staff(event);
+        const result=await loadStudio(getDb(),paths.root);
+        return reply(200,editing?result:{design:guestDesign(result.draft)});
+      }
       if (request.action === 'create-redemption') {
         const address = `${event.clientAddress || 'unknown'}:${digest(validation.normalisePhone(request.redemption?.phone) || 'invalid')}`;
         if (validation.isRateLimited({ clientAddress: address })) return { ...reply(429, { error: 'Too many requests. Please wait and try again.' }), headers: { ...headers, 'Retry-After': '60' } };

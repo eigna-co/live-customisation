@@ -14,7 +14,13 @@ async function api(action, payload = {}, token) {
 const advance = { Queued: 'Decorating', Decorating: 'Ready', Ready: 'Collected' };
 const statusLabel = status => status === 'Decorating' ? 'Engraving' : status;
 export default function StaffScreen() {
-  const [studio,setStudio] = useState(false);
+  const [studio,setStudio] = useState(null);
+  async function openStudio(){
+    setBusy(true);setError('');
+    try{setStudio(await api('load-studio',{},sessionRef.current?.token));}
+    catch(e){setError(e.message||'Could not load the live design.');}
+    finally{setBusy(false);}
+  }
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [session, setSession] = useState(null);
@@ -72,7 +78,7 @@ export default function StaffScreen() {
   }
   const lowBalance = twilioBalance?.state === 'Low';
   const balanceAmount = Number.isFinite(twilioBalance?.balance) ? `US$${twilioBalance.balance.toFixed(2)}` : '';
-  if (studio && session) return <TemplateStudio onBack={() => setStudio(false)} />;
+  if (studio && session) return <TemplateStudio publication={studio} onPublish={(draft,revision)=>api('save-studio',{draft,revision},sessionRef.current?.token)} onBack={() => setStudio(false)} />;
   return <main className="style-nuvei staff-screen" style={lowBalance && !balanceDismissed ? { paddingBottom: 220 } : undefined}>
     <header><h1>Event staff queue</h1><p>Queued → Engraving → Ready → Collected</p></header>
     {error && <p role="alert">{error}</p>}
@@ -82,7 +88,7 @@ export default function StaffScreen() {
       <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       <p>Use your approved event staff account.</p>
     </form> : <>
-      <div className="staff-controls"><button onClick={() => setStudio(true)}>Open Event Studio</button><button onClick={() => refresh()} disabled={busy}>Refresh</button><button onClick={logout}>Sign out</button>
+      <div className="staff-controls"><button disabled={busy} onClick={openStudio}>Open Event Studio</button><button onClick={() => refresh()} disabled={busy}>Refresh</button><button onClick={logout}>Sign out</button>
         <label>Show <select value={filter} onChange={event => setFilter(event.target.value)}>{['Active', 'All', 'Queued', 'Decorating', 'Ready', 'Collected'].map(value => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label>
       </div>
       <p role="status">{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : 'Loading queue…'}</p>

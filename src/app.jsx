@@ -18,7 +18,7 @@ import { unavailableReason } from './gift-availability';
 // ─────────────────────────────────────────────────────────────
 const approvedCoreGuestDetails=approvedCoreDetails(EVENT.coreDetails);
 const approvedGuestDetails=publicDetailFields(EVENT.detailFields);
-const activeSite=(()=>{
+const bundledSite=(()=>{
   if(!siteTemplate)return null;
   try{return cleanDraft(siteTemplate)}catch{return null}
 })();
@@ -464,7 +464,7 @@ function GiftIllustration({ type, name = '', compact = false, stickerImg = null,
   if(product?.engravingPlacement&&name&&(product.engravingPreviewPhoto||product.photo||product.image)){
     return <EngravingPhoto src={product.engravingPreviewPhoto||product.photo||product.image} alt={product.name+' engraving preview'} text={name} placement={product.engravingPlacement} font={font?.css}/>;
   }
-  if(product?.studioProduct||(product&&type!=='adaptor'&&!product.stickers)){
+  if(product?.photo||product?.studioProduct||(product&&type!=='adaptor'&&!product.stickers)){
     return <div style={{position:'relative',width:'100%',height:'100%',minHeight:90,display:'grid',placeItems:'center',background:product.photoBackdrop??'transparent',overflow:'hidden'}}>
       {(product.photo||product.image)?<GiftThumbnail alt={product.name} src={product.photo||product.image} fit={product.imageFit}/>:
         <svg viewBox="0 0 64 64" width="44" height="44" role="img" aria-label="No product photo yet" fill="none" stroke={product.colour} strokeWidth="2.5" strokeLinejoin="round">
@@ -592,9 +592,8 @@ function WelcomeScreen({ onStart, eventName, venue, lineCopy, mobile }) {
           fontFamily: 'var(--display)', fontSize: 56, fontWeight: 800,
           lineHeight: 0.92, letterSpacing: -2.5, color: 'var(--fg)', textTransform: 'uppercase', margin: 0, outline: 'none',
         }}>
-          <GuestCopy slot="heading" fallback={"Live\ncustom\nBooth"}><>Live<br/>
-          <span style={{ color: 'var(--accent-text)', fontStyle: 'italic', fontWeight: 500 }}>custom</span><br/>
-          Booth</></GuestCopy>
+          <GuestCopy slot="heading" fallback={"Live\ncustom\nBooth"} format={text=>text.split('\n').map((line,i)=>
+            <React.Fragment key={i}>{i>0&&<br/>}{i===1?<span style={{color:'var(--accent-text)',fontStyle:'italic',fontWeight:500}}>{line}</span>:line}</React.Fragment>)}/>
         </h1>
         <div style={{
           marginTop: 16, fontFamily: 'var(--mono)', fontSize: 10,
@@ -1144,6 +1143,14 @@ const INITIAL_GIFTS = EVENT.products;
 // ─────────────────────────────────────────────────────────────
 
 export default function App() {
+  const [activeSite,setActiveSite]=useState(bundledSite);
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch('/api/redemptions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get-live-design'}),signal:controller.signal})
+      .then(async r=>{if(r.ok){const {design}=await r.json();if(design&&!controller.signal.aborted)setActiveSite(cleanDraft(design));}})
+      .catch(()=>{});
+    return ()=>controller.abort();
+  },[]);
   const [tweaks, setTweaksState] = useState(() => {
     try {
       const saved = localStorage.getItem(`lc.tweaks.${EVENT.id}.official-v1`);
@@ -1227,7 +1234,14 @@ export default function App() {
     const interval = setInterval(refreshInventory, 30000);
     return () => clearInterval(interval);
   }, []);
-  const gifts = INITIAL_GIFTS.map(gift => ({ ...gift, remaining: inventory[gift.id], eventClosed }));
+  const gifts = INITIAL_GIFTS.map(gift => {
+    const variants=activeSite?.event.variants??[];
+    const d=variants.find(v=>v.id===gift.id)||variants.find(v=>v.name.trim().toLowerCase()===gift.name.trim().toLowerCase());
+    const presentation=d?{photo:d.photo||gift.image,engravingPreviewPhoto:d.photo||gift.engravingPreviewPhoto,
+      photoBackdrop:d.photoBackdrop,imageFit:d.imageFit,engravingPlacement:d.engravingPlacement??gift.engravingPlacement,
+      blurb:d.description||gift.blurb,inputLabel:d.inputLabel||gift.inputLabel,inputPlaceholder:d.inputPlaceholder||gift.inputPlaceholder}:{};
+    return {...gift,...presentation,remaining:inventory[gift.id],eventClosed};
+  });
   const selectedGift = gifts.find(g => g.id === selectedGiftId);
 
   const go = (s) => {

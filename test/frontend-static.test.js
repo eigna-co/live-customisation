@@ -12,12 +12,23 @@ test('guest copy has no draft production notes or debug success messages', () =>
   assert.match(source, /Orders open \$\{EVENT\.dateLabel\}/);
 });
 
-test('welcome heading retains its original style without full stops', () => {
+test('welcome heading keeps its lines and italic middle line for default and edited text', () => {
   const welcome = source.slice(source.indexOf('function WelcomeScreen'), source.indexOf('function DetailsScreen'));
-  assert.match(welcome, /Live<br\/>/);
-  assert.match(welcome, />custom<\/span><br\/>\s+Booth/);
-  assert.match(welcome, /fontStyle: 'italic'/);
-  assert.doesNotMatch(welcome, /custom\.|Booth\./);
+  const heading = welcome.match(/<GuestCopy slot="heading" fallback=[\s\S]*?\/>(?=\s*<\/h1>)/);
+  assert.ok(heading, 'Welcome screen must provide its editable heading');
+  const React = require('react');
+  const {renderToStaticMarkup} = require('react-dom/server');
+  const {transformSync} = require('esbuild');
+  const compiled = transformSync('const heading = '+heading[0], {loader:'jsx'}).code;
+  const element = Function('React', 'GuestCopy', compiled+'\nreturn heading;')(React, ()=>null);
+  assert.equal(element.props.fallback, 'Live\ncustom\nBooth');
+  for (const lines of [['Live','custom','Booth'],['Make','your','mark']]) {
+    const html = renderToStaticMarkup(element.props.format(lines.join('\n')));
+    assert.equal((html.match(/<br\s*\/?>/g)||[]).length, 2);
+    assert.ok(html.startsWith(lines[0]+'<br'));
+    assert.ok(html.endsWith(lines[2]));
+    assert.match(html, new RegExp('<span[^>]*font-style:italic[^>]*>'+lines[1]+'</span>'));
+  }
 });
 
 test('Nuvei personalisation exposes only top text and a fixed logo below', () => {
