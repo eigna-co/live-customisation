@@ -28,9 +28,9 @@ function eventVisuals(event){
 }
 const TWEAK_DEFAULTS = {
     "style": "nuvei",
-    "accent": EVENT.theme.signalBlue,
+    "accent": "#413D39",
     "showInventory": false,
-    "eventName": EVENT.name,
+    "eventName": "Live Personalisation",
     "venue": "",
     "lowStock": 20
   };
@@ -600,7 +600,7 @@ function WelcomeScreen({ onStart, eventName, venue, lineCopy, mobile }) {
           marginTop: 16, fontFamily: 'var(--mono)', fontSize: 10,
           letterSpacing: 2, textTransform: 'uppercase', color: 'var(--fg)',
         }}>
-          <GuestCopy slot="date-label">{guestPreview ? guestPreview.dateLabel || 'Event edition' : `${EVENT.brand} · ${EVENT.dateLabel}`}</GuestCopy>
+          <GuestCopy slot="date-label">{guestPreview ? guestPreview.dateLabel || 'Event edition' : `${EVENT.dateLabel}`}</GuestCopy>
         </div>
         <div style={{ marginTop: 22, fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, maxWidth: 320 }}>
           <GuestCopy slot="description" fallback={typeof lineCopy==='string'?lineCopy:'Personalise your event gift, then collect it at the booth.'}>{lineCopy}</GuestCopy>
@@ -965,7 +965,7 @@ function TicketScreen({ ticket, gift, personalisation, fontId, data, onCollect, 
           color: 'var(--fg-dim)', textTransform: 'uppercase',
           display: 'flex', justifyContent: 'space-between', marginBottom: 18,
         }}>
-          <GuestCopy slot="ticket-brand">Powered by Nuvei</GuestCopy>
+          <GuestCopy slot="ticket-brand">The Gift Expert</GuestCopy>
         </div>
         <h1 tabIndex="-1" style={{
           fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace', fontSize: mobile ? 22 : 25, fontWeight: 600,
@@ -1023,11 +1023,7 @@ function DoneScreen({ onRestart, data, gift, personalisation, mobile }) {
           <GuestCopy slot="done-note" fallback="Your {gift} order is saved. We’ll send you an SMS when it’s ready to collect at the booth." values={{gift:gift.name}}>Your <b style={{ color: 'var(--fg)' }}>{gift.name}</b> order is saved. We’ll send you an SMS when it’s ready to collect at the booth.</GuestCopy>
         </div>
         </GuestSection><GuestSection id="done-promo" label="Social and contact card" optional><div style={{ fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 30 }}>
-          <GuestCopy slot="social-note">Show it off. Tag</GuestCopy>{' '}
-          <a href="https://www.instagram.com/nuvei_official/" target="_blank" rel="noopener noreferrer"
-            style={{ color: 'var(--fg)', fontWeight: 600, textDecoration: 'none', borderBottom: '1px solid var(--accent)' }}>
-            <GuestCopy slot="social-label">@nuvei_official</GuestCopy>
-          </a>
+          <GuestCopy slot="social-note">Thank you for joining us.</GuestCopy>
         </div>
         <div style={{ background: 'var(--surface)', borderRadius: 14, padding: 16, border: '1px solid var(--line)' }}>
           <div style={{ fontFamily: 'var(--display)', fontSize: 16, fontWeight: 600, color: 'var(--fg)', letterSpacing: -0.2, marginBottom: 8 }}>
@@ -1104,7 +1100,7 @@ function TweaksPanel({ tweaks, setTweak, visible }) {
           <TSection label="Style">
             <Chips value={tweaks.style} options={[
               { v: 'neon', l: 'Neon' }, { v: 'acid', l: 'Acid' },
-              { v: 'cream', l: 'Cream' }, { v: 'mono', l: 'Mono' }, { v: 'nuvei', l: 'Nuvei' },
+              { v: 'cream', l: 'Cream' }, { v: 'mono', l: 'Mono' }, { v: 'nuvei', l: 'Neutral' },
             ]} onChange={v => setTweak({ style: v })} />
           </TSection>
           <TSection label="Accent">
@@ -1163,8 +1159,8 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.style.setProperty('--accent', tweaks.accent);
-    document.documentElement.style.setProperty('--brand-blue', EVENT.theme.signalBlue);
-    document.documentElement.style.setProperty('--brand-navy', EVENT.theme.coreNavy);
+    document.documentElement.style.setProperty('--brand-blue', '#413D39');
+    document.documentElement.style.setProperty('--brand-navy', '#363330');
     document.documentElement.style.setProperty('--brand-white', EVENT.theme.warmWhite);
     document.documentElement.style.setProperty('--brand-grey', EVENT.theme.supportGrey);
   }, [tweaks.accent]);
@@ -1350,7 +1346,7 @@ export default function App() {
     <div data-screen-label={label} className={`style-${tweaks.style}`}
       style={{
         position: 'fixed', inset: 0, zIndex: 10,
-        background: isPhone ? 'var(--bg)' : (publishedTheme?.frame??EVENT.theme.coreNavy),
+        background: isPhone ? 'var(--bg)' : (publishedTheme?.frame??'#E9E6E2'),
         ...(publishedTheme?guestVariables(publishedTheme):{}),
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
