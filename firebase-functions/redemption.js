@@ -88,18 +88,18 @@ function makeTicket() {
   return `${eventConfig.ticketPrefix}·${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
 }
 
-function validateRedemption(payload) {
+function validateRedemption(payload, products = PRODUCTS, {requireCompany=true}={}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
 
   const name = cleanText(payload.name, 100);
-  const company = cleanText(payload.company, 100);
+  const company = requireCompany?cleanText(payload.company, 100):'';
   const email = normaliseEmail(payload.email);
   const phone = normalisePhone(payload.phone);
   const gift = cleanText(payload.gift, 80)?.toLowerCase();
-  const product = PRODUCTS.get(gift);
+  const product = products.get(gift);
   const personalisation = validatePersonalisation(product, payload.decoration, payload.font);
   if (Object.hasOwn(payload, 'decorationBottom')) return null;
-  if (!name || !company || !email || !phone || !gift || !personalisation) {
+  if (!name || (requireCompany&&!company) || !email || !phone || !gift || !personalisation) {
     return null;
   }
 

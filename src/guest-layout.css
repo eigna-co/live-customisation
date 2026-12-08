@@ -1,0 +1,10 @@
+.ts-guest-body{position:relative;flex:1;overflow:hidden}
+.ts-guest-custom{flex:1;min-height:0;overflow:auto}
+.ts-guest-functional{height:540px;min-height:490px;border-top:1px solid var(--line)}
+.ts-guest-artwork{position:relative;overflow:hidden;width:100%}
+.ts-guest-artboard{transform-origin:top left;position:absolute;overflow:hidden;top:0;left:0}
+.ts-guest-artboard .ts-layer{position:absolute;user-select:text}
+.ts-guest-artboard .ts-layer>img,.ts-guest-artboard .ts-layer>span{display:block;width:100%;height:100%;pointer-events:none}
+.ts-guest-artboard .ts-layer img,.ts-guest-artboard .ts-copy{box-sizing:border-box}
+.ts-guest-artboard .ts-layer>span.ts-copy{display:flex;flex-direction:column;justify-content:center;padding:0 4px;overflow:hidden;white-space:pre-wrap;line-height:1.04;overflow-wrap:anywhere}
+.ts-guest-artboard .ts-empty-image{background:#f2ecff;color:#492f96;text-align:center;padding:10px}

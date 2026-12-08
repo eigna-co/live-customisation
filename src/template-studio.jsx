@@ -1,0 +1,634 @@
+import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {seed,otherPages} from './template-pages';
+import {GuestSitePreview} from './app';
+import {MAX_DETAIL_FIELDS,generatedColumn,CORE_COLUMNS,draftCoreDetails} from '../firebase-functions/detail-fields';
+import {DEFAULT_POSITION} from '../firebase-functions/engraving-placement';
+import StudioGiftsTable from './studio-gifts-table';
+import {Artwork,PublishedArtwork,textStyle} from './guest-artwork';
+import { pageColour, SECTION_IDS, cleanSection, cleanCopyStyle, WIDTH, HEIGHT, MAX_LAYERS, MAX_PAGES, NEUTRAL_THEME, cleanTheme, FONTS, PHOTO, cleanLayer, cleanDraft, center, snap, eventIssues, pageIndex, replacePage, whiteBackgrounds, WALLPAPER_OPTIONS, cleanWallpaper, wallpaperFor, wallpaperStyle } from './template-model';
+import studioStyles from './template-studio.css';
+
+const key='tge-event-studio-draft-v1';
+const MAX_TEMPLATE_BYTES=8*1024*1024;
+const siteSteps=[['welcome','Welcome'],['details','Details'],['gift','Choose gift'],['personalise','Personalise'],['ticket','Collection ticket'],['done','Done']];
+const fontNames={sans:'Arial',rounded:'Verdana',serif:'Georgia',mono:'Monospace'};
+const paletteLabels={background:'Page background',panel:'Card background',surface:'Secondary surface',text:'Text',muted:'Secondary text',accent:'Accent / buttons',buttonText:'Button text',frame:'Desktop backdrop'};
+const uid=()=>globalThis.crypto?.randomUUID?.() ?? 'layer-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+const common=(id,fields)=>cleanLayer(fields,id);
+const initial=()=>{ try { const raw=localStorage.getItem(key); if(raw) return cleanDraft(JSON.parse(raw),otherPages); } catch {} return seed(); };
+function download(value) {
+  const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='event-template.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function readImage(file) {
+  return new Promise((resolve,reject)=>{
+    if(!file || !['image/png','image/jpeg','image/webp'].includes(file.type) || file.size>12*1024*1024) return reject(Error('Choose a PNG, JPEG or WebP image up to 12 MB.'));
+    const url=URL.createObjectURL(file), image=new Image();
+    image.onload=()=>{
+      try {
+        const c=document.createElement('canvas'), ratio=Math.min(1,1000/Math.max(image.naturalWidth,image.naturalHeight));
+        c.width=Math.max(1,Math.round(image.naturalWidth*ratio)); c.height=Math.max(1,Math.round(image.naturalHeight*ratio));
+        c.getContext('2d').drawImage(image,0,0,c.width,c.height);
+        const src=c.toDataURL('image/webp',.86);
+        if(src.length>=1300000) throw Error('This image is too large. Try a smaller export.');
+        resolve({src, w:c.width, h:c.height});
+      }catch(err){reject(err)}finally{URL.revokeObjectURL(url)}
+    };
+    image.onerror=()=>{URL.revokeObjectURL(url);reject(Error('Could not open this picture.'))};
+    image.src=url;
+  });
+}
+function textOffsetAt(element,x,y){
+  const hit=document.caretPositionFromPoint?.(x,y);
+  const legacy=hit?null:document.caretRangeFromPoint?.(x,y);
+  const node=hit?.offsetNode??legacy?.startContainer;
+  const offset=hit?.offset??legacy?.startOffset;
+  const painted=element.querySelector('.ts-copy');
+  if(!node||!painted?.contains(node))return undefined;
+  const range=document.createRange();range.selectNodeContents(painted);range.setEnd(node,offset);
+  return range.toString().length;
+}
+function InlineCanvasText({initial,layer,onChange,onDone,focusCanvas}){
+  const ref=useRef(null);
+  useLayoutEffect(()=>{
+    const node=ref.current;if(!node)return;
+    node.textContent=initial.text;
+    node.focus({preventScroll:true});
+    const range=document.createRange();
+    if(node.firstChild)range.setStart(node.firstChild,Math.min(initial.offset??initial.text.length,initial.text.length));
+    else range.setStart(node,0);
+    range.collapse(true);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);
+  },[initial]);
+  return <span ref={ref} contentEditable="plaintext-only" suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label="Edit on canvas"
+    className="ts-copy ts-inline-copy" style={textStyle(layer)}
+    onInput={e=>{let t=e.currentTarget.innerText;if(t.length>600){t=t.slice(0,600);e.currentTarget.textContent=t;const s=window.getSelection();s.selectAllChildren(e.currentTarget);s.collapseToEnd()}onChange(t)}}
+    onBlur={()=>onDone()} onPointerDown={e=>e.stopPropagation()}
+    onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();onDone(true);focusCanvas()}
+      else if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();onDone();focusCanvas()}}}/>;
+}
+function fittingTextSize(layer) {
+  const probe=document.createElement('div');
+  Object.assign(probe.style,{...textStyle(layer),fontSize:layer.size+'px',
+    position:'fixed',left:'-10000px',top:'0',visibility:'hidden',boxSizing:'border-box',
+    width:layer.w+'px',padding:'0 4px',lineHeight:'1.04',whiteSpace:'pre-wrap',overflowWrap:'anywhere'});
+  probe.textContent=layer.text;
+  document.body.appendChild(probe);
+  try{
+    for(let size=layer.size;size>=8;size--){
+      probe.style.fontSize=size+'px';
+      if(probe.getBoundingClientRect().height<=layer.h+.25)return size;
+    }
+    return 0;
+  }finally{probe.remove()}
+}
+function Colour({label,value,onChange}) {
+  return <label className="ts-colour"><span>{label}</span><input aria-label={label} type="color" value={value} onChange={e=>onChange(e.target.value)}/><code>{value.toUpperCase()}</code></label>;
+}
+export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}) {
+  const [draft,setDraft]=useState(initial), draftRef=useRef(draft);
+  const [pageId,setPageId]=useState(draft.pages[0].id),[selected,select]=useState(()=>draft.pages[0].useDesign?'title':null),[tab,setTab]=useState('design'),[preview,setPreview]=useState(false);
+  const [website,setWebsite]=useState(startInWebsite),[siteStep,setSiteStep]=useState(0),[desktop,setDesktop]=useState(false);
+  const [native,setNative]=useState(null),[part,setPart]=useState(null),[review,setReview]=useState(false);
+  const [giftEdit,setGiftEdit]=useState(null);
+  const inspector=useRef(null),sectionFile=useRef(null),sectionTarget=useRef(null);
+  const [productId,setProductId]=useState(null);
+  const [giftTableOpen,setGiftTableOpen]=useState(false);
+  const productFile=useRef(null),productTarget=useRef(null);
+  const [wallScope,setWallScope]=useState('all');
+  const wallFile=useRef(null),wallTarget=useRef(null);
+  const [inline,setInline]=useState(null),inlineRef=useRef(null);
+  const [saveState,setSaveState]=useState('saved');
+  const [past,setPast]=useState([]),[future,setFuture]=useState([]),[message,setMessage]=useState('');
+  const [guides,setGuides]=useState({}), [scale,setScale]=useState(1), [fit,setFit]=useState(null);
+  const pagesBar=useRef(null), wrap=useRef(null), stage=useRef(null), pointer=useRef(null), file=useRef(null), json=useRef(null), replace=useRef(null);
+  const index=pageIndex(draft,pageId), page=draft.pages[index];
+  const active=page.layers.find(l=>l.id===selected);
+  const draftProduct=draft.event.variants.find(p=>p.id===productId&&p.name.trim())??draft.event.variants.find(p=>p.name.trim());
+  const productImage=draftProduct?.photo===PHOTO?photo:draftProduct?.photo??'';
+  const previewEvent={...draft.event,variants:draft.event.variants.map(p=>p.photo===PHOTO?{...p,photo}:p)};
+  const guestPages=[...siteSteps.map(([id,title])=>({id,title:draft.pages.find(p=>p.id===id)?.title||title})),
+    ...draft.pages.filter(p=>!siteSteps.some(([id])=>id===p.id)).map(p=>({id:p.id,title:p.title||'Untitled page'}))];
+  const safeSiteStep=Math.min(siteStep,guestPages.length-1);
+  const guestPage=draft.pages.find(p=>p.id===guestPages[safeSiteStep].id);
+  const visiblePage=website?guestPage:page;
+  const visibleWallpaper=wallpaperFor(draft,visiblePage);
+  const scopeId=wallScope==='page'&&visiblePage?visiblePage.id:null;
+  const selectedWallpaper=scopeId?visiblePage.wallpaper:draft.wallpaper;
+  const wallpaperValue=selectedWallpaper??draft.wallpaper;
+  const shownIndex=website?safeSiteStep:index, shownCount=website?guestPages.length:draft.pages.length;
+  const navigate=i=>website?setSiteStep(i):goTo(draft.pages[i].id);
+  const openWebsite=()=>{finishInline();setSiteStep(Math.max(0,guestPages.findIndex(p=>p.id===page.id)));setWebsite(true);setPreview(false);};
+  const set=(value)=>{draftRef.current=value;setDraft(value);setSaveState('saving');};
+  const remember=prev=>{setPast(h=>[...h.slice(-39),prev]);setFuture([])};
+  const edit=fn=>{const prev=draftRef.current;const next=fn(prev);if(next!==prev){remember(prev);set(next)}};
+  const undo=()=>{if(!past.length)return;const previous=draftRef.current;setFuture(f=>[previous,...f]);set(past.at(-1));setPast(p=>p.slice(0,-1))};
+  const redo=()=>{if(!future.length)return;const previous=draftRef.current;setPast(p=>[...p,previous]);set(future[0]);setFuture(f=>f.slice(1))};
+  const activePage=d=>d.pages[pageIndex(d,pageId)];
+  const changePage=fn=>edit(d=>replacePage(d,activePage(d).id,fn));
+  const editDesign=fn=>changePage(p=>{const next=fn(p);return next===p?p:{...next,useDesign:true}});
+  const startInline=(l,offset)=>{if(!l||l.kind!=='text')return;finishInline();setNative(null);setPart(null);select(l.id);const same=draftRef.current.pages.find(p=>p.id===page.id)?.layers.find(x=>x.id===l.id)??l;const value={id:l.id,pageId:page.id,text:same.text,original:same.text,offset};inlineRef.current=value;setInline(value);};
+  const updateInline=text=>{if(inlineRef.current)inlineRef.current={...inlineRef.current,text};};
+  const finishInline=(cancel=false)=>{
+    const value=inlineRef.current;
+    if(!value)return;
+    inlineRef.current=null;setInline(null);
+    if(!cancel&&value.text!==value.original)change(value.id,{text:value.text},value.pageId);
+  };
+  const change=(id,fields,which=page.id)=>edit(d=>replacePage(d,which,p=>p.layers.some(l=>l.id===id)?({...p,useDesign:true,layers:p.layers.map(l=>l.id===id?cleanLayer({...l,...fields},id):l)}):p));
+  const goTo=id=>{finishInline();setNative(null);setPart(null);setReview(false);setPageId(id);setTab('design');select(null);setGuides({});};
+  function addPage(copy=false){
+    if(draftRef.current.pages.length>=MAX_PAGES)return;
+    const id=uid();
+    edit(d=>{
+      const at=pageIndex(d,pageId), p=d.pages[at];
+      const next=copy?{...p,id,title:(p.title+' copy').slice(0,60)}:{id,title:'Untitled page',background:NEUTRAL_THEME.background,useDesign:true,layers:[]};
+      return {...d,pages:[...d.pages.slice(0,at+1),next,...d.pages.slice(at+1)]};
+    });
+    goTo(id);setTab('design');
+  }
+  function deletePage(){
+    if(draft.pages.length<=1)return;
+    const next=draft.pages[index+1]??draft.pages[index-1];
+    edit(d=>({...d,pages:d.pages.filter(p=>p.id!==page.id)}));goTo(next.id);
+  }
+  function movePage(delta){
+    if(!draft.pages[index+delta])return;
+    edit(d=>{const pages=[...d.pages];[pages[index],pages[index+delta]]=[pages[index+delta],pages[index]];return {...d,pages}});
+    setPageId(page.id);
+  }
+  const changeWallpaper=(value,target=scopeId)=>edit(d=>{
+    const cleaned=cleanWallpaper(value,{inherit:!!target});
+    return target?replacePage(d,target,p=>({...p,wallpaper:cleaned})):{...d,wallpaper:cleaned};
+  });
+  async function uploadWallpaper(e){
+    const candidate=e.target.files?.[0],target=wallTarget.current;
+    e.target.value='';
+    if(!candidate)return;
+    try{
+      const {src}=await readImage(candidate);
+      const current=draftRef.current;
+      if(target&&!current.pages.some(p=>p.id===target))throw Error('That page was removed. Choose another page for this wallpaper.');
+      const previous=target?current.pages.find(p=>p.id===target)?.wallpaper:current.wallpaper;
+      if(new Blob([JSON.stringify(current)]).size+src.length-(previous?.src?.length??0)+4096>MAX_TEMPLATE_BYTES)
+        throw Error('The template has reached its image limit. Try a smaller wallpaper.');
+      changeWallpaper({kind:'image',src,fit:'cover',position:'center',wash:70},target);
+      setMessage('Wallpaper added.');
+    }catch(err){setMessage(err.message);}
+  }
+  const changeSection=(id,fields)=>changePage(p=>({...p,sections:{...p.sections,[id]:cleanSection({...p.sections?.[id],...fields})}}));
+  const clearSection=id=>changePage(p=>{
+    const sections={...p.sections};delete sections[id];return {...p,sections};
+  });
+  const sectionGroups={welcome:[['welcome-hero','welcome-actions']],details:[['details-fields','details-actions']],
+    gift:[['gift-list','gift-actions']],personalise:[['product-preview','decoration-fields','font-options']],
+    ticket:[['ticket-card','ticket-status','ticket-actions']],done:[['done-message','done-promo']]};
+  const allParts=SECTION_IDS[page.id]??[];
+  const partOrder=[...(page.sectionOrder??[]),...allParts.filter(id=>!page.sectionOrder?.includes(id))];
+  const partGroup=part?partOrder.filter(id=>sectionGroups[page.id]?.some(g=>g.includes(id)&&g.includes(part.id))):[];
+  const partIndex=partGroup.indexOf(part?.id);
+  const shiftSection=delta=>{
+    const other=partGroup[partIndex+delta];if(!other)return;
+    const order=[...partOrder],a=order.indexOf(part.id),b=order.indexOf(other);
+    [order[a],order[b]]=[order[b],order[a]];
+    changePage(p=>({...p,sectionOrder:order}));
+  };
+  async function uploadSection(e){
+    const candidate=e.target.files?.[0],target=sectionTarget.current;
+    e.target.value='';
+    if(!candidate||!target)return;
+    try{
+      const {src}=await readImage(candidate);
+      const d=draftRef.current,current=d.pages.find(p=>p.id===target.page);
+      if(!current)throw Error('That page was removed.');
+      const previous=current.sections?.[target.id]?.wallpaper?.src?.length??0;
+      if(new Blob([JSON.stringify(d)]).size+src.length-previous+4096>MAX_TEMPLATE_BYTES)throw Error('The template has reached its image limit.');
+      edit(d=>replacePage(d,target.page,p=>({...p,sections:{...p.sections,[target.id]:cleanSection({...p.sections?.[target.id],wallpaper:{kind:'image',src,wash:35}})}})));
+      setMessage('Section wallpaper added.');
+    }catch(err){setMessage(err.message);}
+  }
+  const setTheme=fields=>edit(d=>({...d,guestTheme:cleanTheme({...d.guestTheme,...fields})}));
+  const eventChange=fields=>edit(d=>({...d,event:{...d.event,...fields}}));
+  const updateGift=(id,fields)=>eventChange({variants:draftRef.current.event.variants.map(v=>v.id===id?{...v,...fields}:v)});
+  const addGift=()=>{
+    const variants=draftRef.current.event.variants;
+    if(variants.length>=30)return null;
+    const id=uid();
+    eventChange({variants:[...variants,{id,name:'New gift',code:'',description:'',method:'',photo:'',colour:'#343B3A',daily:0,total:0}]});
+    return id;
+  };
+  const moveGift=(id,delta)=>{
+    const variants=[...draftRef.current.event.variants],i=variants.findIndex(v=>v.id===id),j=i+delta;
+    if(i<0||j<0||j>=variants.length)return;
+    [variants[i],variants[j]]=[variants[j],variants[i]];
+    eventChange({variants});
+  };
+  const fields=draft.detailFields;
+  const editFields=fn=>edit(d=>({...d,detailFields:fn(d.detailFields)}));
+  const addField=()=>{if(draftRef.current.detailFields.length<MAX_DETAIL_FIELDS)
+    editFields(items=>[...items,{id:'field-'+uid().toLowerCase().slice(0,50),label:'New detail',airtableColumn:'',required:false}]);};
+  const updateField=(id,patch)=>editFields(items=>items.map(v=>v.id===id?{...v,...patch}:v));
+  const removeField=id=>{editFields(items=>items.filter(v=>v.id!==id));setMessage('Detail removed from the draft. It won’t be sent on new orders after setup.');};
+  const removeGift=id=>{
+    const current=draftRef.current.event.variants;
+    if(!current.some(v=>v.id===id))return;
+    eventChange({variants:current.filter(v=>v.id!==id)});
+    setMessage('Gift removed from the draft. Use Undo to restore it.');
+  };
+  const manageGifts=()=>{
+    if(page.id==='gift'){document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'});return;}
+    const show=!giftTableOpen;setGiftTableOpen(show);
+    if(show)requestAnimationFrame(()=>document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'}));
+  };
+  const previewGifts=()=>{finishInline();setSiteStep(2);setWebsite(true);setPreview(false);};
+  const chooseGiftPhoto=id=>{productTarget.current=id;productFile.current.click();};
+
+  async function uploadProductPhoto(e){
+    const id=productTarget.current, candidate=e.target.files?.[0];
+    e.target.value='';
+    if(!candidate)return;
+    try{
+      const {src}=await readImage(candidate);
+      const current=draftRef.current;
+      const existing=current.event.variants.find(p=>p.id===id);
+      if(!existing)throw Error('This product no longer exists.');
+      if(new Blob([JSON.stringify(current)]).size+src.length-(existing.photo?.length??0)+4096>MAX_TEMPLATE_BYTES)
+        throw Error('The template has reached its image limit. Try a smaller product photo.');
+      eventChange({variants:current.event.variants.map(p=>p.id===id?{...p,photo:src,engravingPlacement:p.engravingPlacement??DEFAULT_POSITION}:p)});
+      setMessage('Product photo added.');
+    }catch(err){setMessage(err.message)}
+  }
+
+  useEffect(()=>{
+    setFit(!website&&active?.kind==='text'?fittingTextSize(active):null);
+  },[active,website]);
+  useEffect(()=>{
+    const strip=pagesBar.current;
+    const chosen=strip?.querySelector('[aria-current="step"]');
+    if(!chosen)return;
+    const visible=strip.getBoundingClientRect(), bounds=chosen.getBoundingClientRect();
+    if(bounds.left<visible.left)strip.scrollLeft+=bounds.left-visible.left-6;
+    else if(bounds.right>visible.right)strip.scrollLeft+=bounds.right-visible.right+6;
+  },[page.id,shownIndex,website]);
+  useEffect(()=>{
+    const node=wrap.current;
+    if(!node)return;
+    const observer=new ResizeObserver(([entry])=>setScale(Math.min(1, Math.max(.3, (entry.contentRect.width-32)/WIDTH))));
+    observer.observe(node);return ()=>observer.disconnect();
+  },[website]);
+  useEffect(()=>{
+    const flush=()=>{
+      try {localStorage.setItem(key,JSON.stringify(draftRef.current));setSaveState('saved');}
+      catch {setSaveState('backup');}
+    };
+    const timer=setTimeout(flush,250);
+    window.addEventListener('pagehide',flush);
+    return ()=>{clearTimeout(timer);window.removeEventListener('pagehide',flush);};
+  },[draft]);
+  function add(kind,props={},duplicate=false,which=page.id) {
+    setNative(null);
+    const target=draftRef.current.pages.find(p=>p.id===which);
+    if(!target)return;
+    if(target.layers.length>=MAX_LAYERS) {setMessage('This layout has reached the 40-layer limit.');return;}
+    const id=uid(), defaults={
+      text:{name:'Text',text:'New text',w:250,h:64,bold:true},
+      image:{name:'Picture',w:200,h:140},
+      shape:{name:'Shape',w:225,h:68,fill:'#0C98D3',radius:20}
+    };
+    const base=common(id,{kind,...defaults[kind],...props});
+    const layer=duplicate?common(id,{...base,x:base.x+12,y:base.y+12,name:(base.name||kind)+' copy'}):center(base);
+    edit(d=>replacePage(d,which,p=>({...p,useDesign:true,layers:[...p.layers,layer]})));setPageId(which);select(id);setTab('design');setPreview(false);
+  }
+  function remove(){if(!active)return;editDesign(p=>({...p,layers:p.layers.filter(l=>l.id!==selected)}));select(null)}
+  function order(dir){editDesign(d=>{const a=[...d.layers],i=a.findIndex(l=>l.id===selected),j=i+dir;if(i<0||j<0||j>=a.length)return d;[a[i],a[j]]=[a[j],a[i]];return {...d,layers:a}})}
+  function start(e,l,resize=false,edge=false) {
+    if(preview||e.button!==0||e.target.closest('[contenteditable]'))return;
+    e.preventDefault();e.stopPropagation();
+    if(!resize&&!edge&&l.kind==='text'){
+      const rect=e.currentTarget.getBoundingClientRect();
+      const edgeSize=Math.min(6,rect.height/5,rect.width/5);
+      const inset=Math.min(e.clientX-rect.left,rect.right-e.clientX,e.clientY-rect.top,rect.bottom-e.clientY);
+      if(inset>edgeSize){startInline(l,textOffsetAt(e.currentTarget,e.clientX,e.clientY));return;}
+    }
+    finishInline();setNative(null);setPart(null);select(l.id);stage.current.focus({preventScroll:true});
+    stage.current.setPointerCapture(e.pointerId);
+    const freshLayer=draftRef.current.pages.find(p=>p.id===page.id)?.layers.find(item=>item.id===l.id)??l;
+    pointer.current={base:draftRef.current, pageId:page.id, l:freshLayer, sx:e.clientX,sy:e.clientY, scale:stage.current.getBoundingClientRect().width/WIDTH||scale, resize, id:e.pointerId};
+  }
+  function move(e){
+    const p=pointer.current;if(!p||p.id!==e.pointerId)return;
+    const {l}=p, dx=(e.clientX-p.sx)/p.scale,dy=(e.clientY-p.sy)/p.scale;
+    if(Math.abs(dx)+Math.abs(dy)<1&&!p.moved)return;
+    p.moved=true;
+    let changes;
+    if(p.resize) {
+      const left=p.resize.includes('w'),top=p.resize.includes('n');
+      const deltaX=left?-dx:dx,deltaY=top?-dy:dy;
+      const maxW=left?l.x+l.w:WIDTH-l.x,maxH=top?l.y+l.h:HEIGHT-l.y;
+      let w,h;
+      if(l.kind==='image'&&!e.shiftKey){
+        const base=1+(Math.abs(deltaX/l.w)>Math.abs(deltaY/l.h)?deltaX/l.w:deltaY/l.h);
+        const f=Math.min(maxW/l.w,maxH/l.h,Math.max(24/l.w,24/l.h,base));
+        w=Math.round(l.w*f);h=Math.round(l.h*f);
+      }else{
+        w=Math.max(24,Math.min(maxW,Math.round(l.w+deltaX)));
+        h=Math.max(24,Math.min(maxH,Math.round(l.h+deltaY)));
+      }
+      changes={x:left?l.x+l.w-w:l.x,y:top?l.y+l.h-h:l.y,w,h};
+    } else {
+      const g=snap(l,l.x+dx,l.y+dy,e.altKey?-1:6);changes={x:g.x,y:g.y};setGuides(g);
+    }
+    set(replacePage(p.base,p.pageId,current=>({...current,useDesign:true,layers:current.layers.map(v=>v.id===l.id?cleanLayer({...l,...changes},l.id):v)})));
+  }
+  function stop(e,cancel=false){
+    const p=pointer.current;if(!p||p.id!==e.pointerId)return;
+    pointer.current=null;setGuides({});
+    if(cancel){set(p.base);return}
+    if(p.moved)remember(p.base);
+  }
+  function shortcut(e){
+    if(e.target.closest('input,textarea,select,button,[contenteditable]'))return;
+    if(e.key==='PageUp'&&shownIndex>0){e.preventDefault();navigate(shownIndex-1);return}
+    if(e.key==='PageDown'&&shownIndex<shownCount-1){e.preventDefault();navigate(shownIndex+1);return}
+    if(preview||website)return;
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+    if(!active)return;
+    if(e.key==='Enter'){e.preventDefault();startInline(active);return}
+    const d=e.shiftKey?10:1;
+    const keys={ArrowLeft:{x:active.x-d},ArrowRight:{x:active.x+d},ArrowUp:{y:active.y-d},ArrowDown:{y:active.y+d}};
+    if(keys[e.key]){e.preventDefault();change(active.id,keys[e.key]);}
+    if(e.key==='Delete'){e.preventDefault();remove()}
+  }
+  async function imageFile(e){
+    const selectedFile=e.target.files?.[0], target=replace.current;
+    e.target.value=''; replace.current=null;
+    if(!selectedFile)return;
+    try{
+      const {src,w,h}=await readImage(selectedFile);
+      const doc=draftRef.current, page=doc.pages.find(p=>p.id===(target?.pageId??pageId));
+      if(!page)return;
+      const previous=target?.layerId?page.layers.find(l=>l.id===target.layerId)?.src?.length??0:0;
+      if(new Blob([JSON.stringify(doc)]).size+src.length-previous+4096>MAX_TEMPLATE_BYTES)
+        throw Error('This template has reached its image limit. Remove a picture or use a smaller file.');
+      if(target?.layerId)change(target.layerId,{src},target.pageId);
+      else {const f=Math.min(300/w,280/h,1);add('image',{name:selectedFile.name,src,w:Math.max(24,w*f),h:Math.max(24,h*f)},false,target?.pageId??page.id);}
+      setMessage('');
+    }catch(err){setMessage(err.message)}
+  }
+  async function load(e){
+    const chosen=e.target.files?.[0];e.target.value='';
+    if(!chosen)return;
+    try {
+      if(chosen.size>MAX_TEMPLATE_BYTES)throw Error('This template is too large to import.');
+      const next=cleanDraft(JSON.parse(await chosen.text()),otherPages);edit(()=>next);goTo(next.pages[0].id);setMessage('Template loaded.');setPreview(false);setWebsite(false);
+    }catch(err){setMessage(err instanceof SyntaxError?'This is not a valid template file.':err.message)}
+  }
+  const issues=eventIssues(draft.event);
+  const textLayer=active?.kind==='text'&&page.useDesign?active:null;
+  const canEditOriginal=siteSteps.some(([id])=>id===page.id);
+  const focusProperties=()=>requestAnimationFrame(()=>inspector.current?.scrollIntoView({block:'nearest'}));
+  const editSlot=(slot,text)=>{
+    finishInline();select(null);setPart(null);
+    const core=page.id==='details'&&Object.keys(CORE_COLUMNS).find(k=>slot===k+'-label');
+    const detail=page.id==='details'&&fields.find(f=>slot==='detail-'+f.id+'-label');
+    const giftField=page.id==='personalise'&&draftProduct?.detailFields?.find(f=>slot==='gift-question-'+f.id+'-label');
+    const saved=core?draft.coreDetails[core]:detail||giftField;
+    setNative({slot,text,core:core||null,detail:detail?.id,giftField:giftField?.id,giftId:giftField?draftProduct.id:null,airtableColumn:saved?.airtableColumn??'',required:!!saved?.required,hidden:!!saved?.hidden});
+    focusProperties();
+  };
+  const selectPart=(id,label,optional)=>{finishInline();select(null);setNative(null);setPart({id,label,optional});focusProperties();};
+  const copyStyle=native?cleanCopyStyle(page.copyStyles?.[native.slot]):null;
+  const updateCopyStyle=fields=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[native.slot]:cleanCopyStyle({...copyStyle,...fields})}}));
+  const partStyle=part?cleanSection(page.sections?.[part.id]):null;
+  const editGiftFromPage=id=>{setGiftEdit({id});document.querySelector('.ts-gift-manager')?.scrollIntoView({block:'nearest'});};
+  const saveSlot=()=>{
+    if(!native)return;
+    const {slot,text,core,detail,giftField,giftId,airtableColumn,required,hidden}=native;
+    if(core||detail||giftField){
+      if(!text.trim()){setMessage('Give this field a label before saving.');return;}
+      edit(d=>{
+        const next=replacePage(d,page.id,p=>{const copy={...p.copy};delete copy[slot];return {...p,copy};});
+        if(giftField)return {...next,event:{...next.event,variants:next.event.variants.map(v=>v.id===giftId?
+          {...v,detailFields:v.detailFields.map(f=>f.id===giftField?{...f,label:text.trim().slice(0,60),airtableColumn:airtableColumn.trim(),required}:f)}:v)}};
+        return core?{...next,coreDetails:draftCoreDetails({...d.coreDetails,[core]:{label:text,airtableColumn,hidden}})}:
+          {...next,detailFields:d.detailFields.map(f=>f.id===detail?{...f,label:text.trim().slice(0,60),airtableColumn:airtableColumn.trim(),required}:f)};
+      });
+    }else changePage(p=>({...p,copy:{...p.copy,[slot]:text}}));
+    setNative(null);
+  };
+  const editArt=({height,scale:actualScale})=><div ref={stage} role="region" aria-label="Design canvas" tabIndex={0} className="ts-guest-artboard ts-edit-stage"
+    style={{width:WIDTH,height,transform:'scale('+actualScale+')'}}
+    onPointerMove={move} onPointerUp={e=>stop(e)} onPointerCancel={e=>stop(e,true)}
+    onPointerDown={e=>{if(e.target===stage.current){finishInline();setNative(null);select(null)}}}>
+      {page.layers.map(l=><div key={l.id} data-layer={l.id}
+        className={'ts-layer'+(selected===l.id?' ts-selected':'')} style={{left:l.x,top:l.y,width:l.w,height:l.h,cursor:l.kind==='text'?'text':'move'}}
+        onPointerDown={e=>start(e,l)}>
+        {inline?.id===l.id&&inline.pageId===page.id?<InlineCanvasText initial={inline} layer={l} onChange={updateInline}
+          onDone={finishInline} focusCanvas={()=>stage.current?.focus({preventScroll:true})}/>:<Artwork layer={l} photo={productImage}/>}
+      </div>)}
+      {active&&<div className="ts-handles" style={{left:active.x,top:active.y,width:active.w,height:active.h}}>
+        {['n','e','s','w'].map(edge=><div key={edge} className={'ts-move-edge ts-move-edge-'+edge} title="Drag edge to move" onPointerDown={e=>start(e,active,false,true)}/>)}
+        {['nw','ne','sw','se'].map(c=><div key={c} className={'ts-handle ts-handle-'+c} title="Drag corner to resize" onPointerDown={e=>start(e,active,c)}/>)}
+      </div>}
+      {guides.sx&&<span className="ts-guide ts-guide-x"/>}{guides.sy&&<span className="ts-guide ts-guide-y"/>}
+    </div>;
+  const choosePicture=()=>{replace.current={pageId:page.id};file.current.click();};
+  return <div className={'ts'+(preview||website?' ts-preview-mode':'')} onKeyDown={shortcut}><style>{studioStyles}</style>
+    <header className="ts-header"><div>{onBack&&<button onClick={onBack}>Back to queue</button>}<span className="ts-label">LIVE PERSONALISATION</span><h1>Event Studio</h1><p>Edit your pages, then check how they look to guests.</p></div>
+      <div className="ts-actions"><button onClick={()=>json.current.click()}>Import</button><button className="ts-primary" onClick={()=>download(draft)}>Export template</button></div>
+    </header>
+    <div className="ts-note"><span>LOCAL DRAFT</span> <strong role="status">{saveState==='saved'?'Saved in this browser.':saveState==='saving'?'Saving draft…':'Could not autosave. Export a backup before closing.'}</strong> Nothing is published.</div>
+    <div className="ts-modebar">
+      <div className="ts-actions"><button aria-pressed={!website} onClick={()=>{if(website&&guestPages[safeSiteStep]){const match=draft.pages.find(p=>p.id===guestPages[safeSiteStep].id);if(match)goTo(match.id)}setWebsite(false);setPreview(false)}}>Edit website</button><button aria-pressed={website} onClick={openWebsite}>Guest website</button></div>
+      <span>{website?'Guest preview · Sample data only':'Same page and renderer as Guest website. Select an element to edit.'}</span>
+    </div>
+    {<details className="ts-theme"><summary>Guest website colours</summary>
+      <div className="ts-theme-colours">{Object.entries(paletteLabels).map(([k,label])=><Colour key={k} label={label} value={draft.guestTheme[k]} onChange={value=>setTheme({[k]:value})}/>)}</div>
+      <div className="ts-actions"><button onClick={()=>edit(whiteBackgrounds)}>Apply white backgrounds</button><small>Turns all guest and canvas page backgrounds white without changing text, accents, or images.</small></div>
+    </details>}
+    <details className="ts-theme ts-wallpapers"><summary>Background &amp; wallpaper</summary>
+      <div className="ts-wallpaper-header">
+        <div className="ts-actions" aria-label="Wallpaper scope">
+          <button aria-pressed={!scopeId} onClick={()=>setWallScope('all')}>All pages</button>
+          <button aria-pressed={!!scopeId} disabled={!visiblePage} onClick={()=>setWallScope('page')}>This page</button>
+        </div>
+        <small>{scopeId?'Only '+(visiblePage.title||'this page')+'.':'Applies to pages without their own background.'}</small>
+      </div>
+      <div className="ts-wallpaper-options">
+        {scopeId&&<button aria-pressed={!selectedWallpaper} onClick={()=>changeWallpaper(null)}><span className="ts-wallpaper-swatch" style={{backgroundColor:draft.guestTheme.background,...wallpaperStyle(draft.wallpaper)}}/>Use site background</button>}
+        {Object.entries(WALLPAPER_OPTIONS).map(([kind,label])=><button key={kind} aria-pressed={selectedWallpaper?.kind===kind}
+          onClick={()=>changeWallpaper({kind})}><span className="ts-wallpaper-swatch" style={{backgroundColor:draft.guestTheme.background,...wallpaperStyle({kind})}}/>{label}</button>)}
+        <button aria-pressed={selectedWallpaper?.kind==='image'} onClick={()=>{wallTarget.current=scopeId;wallFile.current.click()}}>
+          <span className="ts-wallpaper-swatch ts-wallpaper-upload" style={selectedWallpaper?.kind==='image'?wallpaperStyle(selectedWallpaper):{}}>{selectedWallpaper?.kind==='image'?'':'＋'}</span>
+          {selectedWallpaper?.kind==='image'?'Replace image':'Upload image'}
+        </button>
+      </div>
+      {wallpaperValue.kind==='image'&&<div className="ts-wallpaper-tools">
+        <label>Image fit<select value={wallpaperValue.fit} onChange={e=>changeWallpaper({...wallpaperValue,fit:e.target.value})}><option value="cover">Fill page</option><option value="contain">Show full image</option></select></label>
+        <label>Image position<select value={wallpaperValue.position} onChange={e=>changeWallpaper({...wallpaperValue,position:e.target.value})}><option value="center">Centre</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+        <label>White overlay · {wallpaperValue.wash}%<input aria-label="White overlay" type="range" min="0" max="95" step="5" value={wallpaperValue.wash} onChange={e=>changeWallpaper({...wallpaperValue,wash:Number(e.target.value)})}/></label>
+      </div>}
+    </details>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload product photo file" ref={productFile} onChange={uploadProductPhoto}/>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload section wallpaper file" ref={sectionFile} onChange={uploadSection}/>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload wallpaper file" ref={wallFile} onChange={uploadWallpaper}/>
+    <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Choose picture file" ref={file} onChange={imageFile}/>
+    <input hidden type="file" accept=".json,application/json" aria-label="Import template file" ref={json} onChange={load}/>
+    {message&&<p className="ts-message" role="status">{message} <button onClick={()=>setMessage('')}>Dismiss</button></p>}
+    {!website&&!preview&&<div className="ts-docbar" role="toolbar" aria-label="Formatting">
+      <div className="ts-toolgroup"><button onClick={undo} disabled={!past.length}>Undo</button><button onClick={redo} disabled={!future.length}>Redo</button></div>
+      <div className="ts-toolgroup"><button onClick={()=>add('text')}>Text</button><button onClick={choosePicture}>Image</button><button onClick={()=>add('shape')}>Shape</button></div>
+      <div className="ts-toolgroup ts-manual-format">
+        <select aria-label="Font family" disabled={!textLayer} value={textLayer?.font??'sans'} onChange={e=>change(textLayer.id,{font:e.target.value})}>{Object.entries(fontNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+        <input type="number" aria-label="Font size" min="8" max="120" disabled={!textLayer} value={textLayer?.size??''} onChange={e=>change(textLayer.id,{size:Number(e.target.value)})}/>
+        {Object.entries({bold:['B','Bold'],italic:['I','Italic'],underline:['U','Underline']}).map(([id,[label,name]])=><button key={id} className={'ts-format-'+id} aria-label={name} aria-pressed={!!textLayer?.[id]} disabled={!textLayer} onClick={()=>change(textLayer.id,{[id]:!textLayer[id]})}>{label}</button>)}
+        <label className="ts-toolbar-color">Colour<input type="color" aria-label="Font colour" disabled={!textLayer} value={textLayer?.fill??'#222523'} onChange={e=>change(textLayer.id,{fill:e.target.value})}/></label>
+        <select aria-label="Align text" disabled={!textLayer} value={textLayer?.align??'left'} onChange={e=>change(textLayer.id,{align:e.target.value})}>{['left','center','right'].map(k=><option key={k} value={k}>{k==='center'?'Centre':k[0].toUpperCase()+k.slice(1)}</option>)}</select>
+      </div>
+      <button disabled={!textLayer} onClick={()=>startInline(textLayer)}>Edit text</button>
+      {textLayer&&fit!==null&&fit<textLayer.size&&<div className="ts-fit" role="status">Text may be cut off. {fit>0?<button onClick={()=>change(textLayer.id,{size:fit})}>Fit text</button>:<span>Make the text box bigger.</span>}</div>}
+    </div>}
+    <nav className="ts-pagebar" aria-label="Pages">
+      <span className="ts-pagebar-label">Pages</span>
+      <div className="ts-page-list" ref={pagesBar}>{(website?guestPages:draft.pages).map((p,i)=><button key={p.id} aria-current={i===shownIndex?'step':undefined} onClick={()=>navigate(i)}><span>{i+1}</span>{p.title}</button>)}</div>
+      {!preview&&!website&&<button className="ts-add-page" disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage()}>Add page</button>}
+    </nav>
+    {!website&&!preview&&(page.id==='gift'||giftTableOpen)&&<StudioGiftsTable products={draft.event.variants}
+      onAdd={addGift} onChange={updateGift} onRemove={removeGift} onMove={moveGift} request={giftEdit} onUpload={chooseGiftPhoto} onPreview={previewGifts} onPreviewGift={id=>{finishInline();setProductId(id);setSiteStep(3);setWebsite(true);setPreview(false)}} photo={photo}/>}
+    {!website&&!preview&&page.id==='details'&&<section className="ts-gift-manager" aria-label="Additional guest fields">
+      <header className="ts-gift-manager-head"><div><h2>Guest details <span className="ts-gift-count">{fields.length} extra</span></h2>
+        <p>Click a field label on the guest page to edit its question and Airtable column together. Add event-specific questions here.</p></div>
+        <div className="ts-actions">{draft.coreDetails.company?.hidden&&<button onClick={()=>edit(d=>({...d,coreDetails:{...d.coreDetails,company:{...d.coreDetails.company,hidden:false}}}))}>Restore Company field</button>}
+        <button className="ts-primary" disabled={fields.length>=MAX_DETAIL_FIELDS} onClick={addField}>+ Add field</button></div></header>
+      <div className="ts-gift-table-scroll"><table className="ts-gift-table" aria-label="Additional guest fields"><thead><tr><th scope="col">Question shown to guests</th><th scope="col">Airtable text column</th><th scope="col">Required</th><th scope="col">Actions</th></tr></thead>
+        <tbody>{fields.length===0&&<tr><td colSpan={4}>No extra questions yet.</td></tr>}
+        {fields.map((f,i)=><tr key={f.id}>
+          <td><input aria-label={'Question '+(i+1)} maxLength={60} value={f.label} onChange={e=>updateField(f.id,{label:e.target.value})}/></td>
+          <td><input aria-label={'Airtable column '+(i+1)} maxLength={60} value={f.airtableColumn} onChange={e=>updateField(f.id,{airtableColumn:e.target.value})} placeholder={generatedColumn(f.label,f.id)??'Enter a column name'}/><small>{f.airtableColumn?'Uses this column.':'Generated from the question.'}</small></td>
+          <td><input type="checkbox" aria-label={'Required field '+(i+1)} checked={f.required} onChange={e=>updateField(f.id,{required:e.target.checked})}/></td>
+          <td><button className="ts-remove-gift" aria-label={'Remove question '+(i+1)} onClick={()=>removeField(f.id)}>−</button></td>
+        </tr>)}</tbody></table></div>
+      <small className="ts-gift-footnote">Type a question and leave its Airtable column blank to generate one during setup. Use a custom column name only if needed. Removing a question keeps its old answers and column.</small>
+    </section>}
+    {!website&&!preview&&['details','gift'].includes(page.id)&&<details className="ts-theme ts-airtable-plan">
+      <summary>Preview Airtable setup</summary>
+      <p>Only guest inputs create columns. Design text and preview answers are never sent.</p>
+      <ul>{Object.entries(draft.coreDetails).filter(([,f])=>f.airtableColumn&&!f.hidden).map(([key,f])=><li key={key}>{f.label||CORE_COLUMNS[key]} → <strong>{f.airtableColumn}</strong> (keeps {CORE_COLUMNS[key]} for the order flow)</li>)}
+        {draft.coreDetails.company?.hidden&&<li>Company is not collected on this event’s form.</li>}
+        {fields.filter(f=>f.label.trim()).map(f=><li key={f.id}>{f.label} → <strong>{f.airtableColumn||generatedColumn(f.label,f.id)}</strong></li>)}
+        {draft.event.variants.flatMap(g=>(g.detailFields??[]).filter(f=>f.label.trim()).map(f=><li key={f.id}>{g.name}: {f.label} → <strong>{f.airtableColumn||generatedColumn(f.label,f.id)}</strong></li>))}
+        <li><strong>Gift</strong> → {draft.event.variants.filter(g=>g.name.trim()).map(g=>g.name).join(', ')||'No draft gifts'} (one selected value per order)</li></ul>
+      <small>For review only. Columns are generated in the test base during setup. New gifts still need stock and personalisation approval.</small>
+    </details>}
+    <div className="ts-workspace">
+      <aside className="ts-pane">
+        <div className="ts-tabs"><button aria-pressed={tab==='design'} onClick={()=>setTab('design')}>Design</button><button aria-pressed={tab==='event'} onClick={()=>setTab('event')}>Event setup</button></div>
+        {tab==='design' ? <>
+          <nav className="ts-outline" aria-label="Document outline"><h2>Document outline</h2>
+          {draft.pages.map((p,i)=><button key={p.id} aria-current={p.id===page.id?'step':undefined} onClick={()=>goTo(p.id)}><span>{i+1}</span>{p.title||'Untitled page'}</button>)}</nav>
+          <h2>Page backdrop</h2>
+          <Colour label="This page colour" value={pageColour(draft.guestTheme,page)} onChange={backgroundOverride=>changePage(p=>({...p,backgroundOverride}))}/>
+          <div className="ts-actions"><button disabled={!page.backgroundOverride&&page.background===NEUTRAL_THEME.background} onClick={()=>changePage(p=>({...p,backgroundOverride:null,background:NEUTRAL_THEME.background}))}>Use site colour</button>
+          <button onClick={()=>{setWallScope('page');const node=document.querySelector('.ts-wallpapers');if(node){node.open=true;node.scrollIntoView({block:'nearest'});}}}>This page wallpaper</button></div>
+          <h2>Layers</h2><div className="ts-layers">{[...page.layers].reverse().map(l=><button key={l.id} aria-pressed={selected===l.id} onClick={()=>{setNative(null);setPart(null);select(l.id);setPreview(false);if(!page.useDesign)changePage(p=>({...p,useDesign:true}));}}>{l.name||l.kind}<small>{l.kind}</small></button>)}</div>
+        </>:<>
+          <h2>Availability</h2>
+          <label>Event name<input value={draft.event.name} onChange={e=>eventChange({name:e.target.value.slice(0,100)})}/></label>
+          <div className="ts-fields"><label>Start date<input type="date" value={draft.event.start} onChange={e=>eventChange({start:e.target.value})}/></label><label>End date<input type="date" value={draft.event.end} onChange={e=>eventChange({end:e.target.value})}/></label></div>
+          <label className="ts-check"><input type="checkbox" checked={draft.event.enabled} onChange={e=>eventChange({enabled:e.target.checked})}/> Available in template</label>
+          <h2>Event products</h2><p>Manage the available gifts and stock in the table.</p>
+          <button onClick={manageGifts} aria-expanded={page.id==='gift'||giftTableOpen}>{giftTableOpen&&page.id!=='gift'?'Hide gift table':'Manage gifts'}</button>
+          {!!issues.length&&<ul className="ts-issues">{issues.map(x=><li key={x}>{x}</li>)}</ul>}
+        </>}
+      </aside>
+      <section className="ts-preview" ref={wrap} aria-label="Canvas workspace">
+        <div className="ts-preview-top"><div><small>PAGE {shownIndex+1} OF {shownCount}</small><strong role="status">{website?guestPages[safeSiteStep].title:page.title}</strong></div>{website?<button aria-pressed={desktop} onClick={()=>setDesktop(!desktop)}>{desktop?'Show mobile':'Show desktop'}</button>:<div className='ts-actions'><button aria-pressed={desktop} onClick={()=>setDesktop(!desktop)}>{desktop?'Show mobile':'Show desktop'}</button><button aria-pressed={preview} onClick={()=>{finishInline();setPreview(!preview)}}>{preview?'Back to editing':'Preview'}</button></div>}</div>
+        <nav className="ts-stepper" aria-label="Page navigation"><button disabled={shownIndex===0} onClick={()=>navigate(shownIndex-1)}><span aria-hidden="true">‹</span> Previous</button><button disabled={shownIndex===shownCount-1} onClick={()=>navigate(shownIndex+1)}>Next <span aria-hidden="true">›</span></button></nav>
+        {!website&&page.id==='personalise'&&<div className="ts-actions ts-guest-switch" aria-label="Personalisation views"><button aria-pressed={!review} onClick={()=>{setReview(false);setNative(null);setPart(null);}}>Personalise form</button><button aria-pressed={review} onClick={()=>{setReview(true);setNative(null);setPart(null);}}>Review order screen</button></div>}
+        <GuestSitePreview step={website?(safeSiteStep<siteSteps.length?safeSiteStep:-1):siteSteps.findIndex(([id])=>id===page.id)}
+          onStep={website?setSiteStep:i=>{if(preview&&siteSteps[i])goTo(siteSteps[i][0])}} event={previewEvent} productId={productId} onProductChange={setProductId} theme={draft.guestTheme} photo={productImage} mobile={!desktop}
+          copy={visiblePage?.copy} copyStyles={visiblePage?.copyStyles} wallpaper={visibleWallpaper} backgroundOverride={pageColour(draft.guestTheme,visiblePage)}
+          coreDetails={draft.coreDetails} detailFields={fields.filter(f=>f.label.trim())} sections={visiblePage?.sections} sectionOrder={visiblePage?.sectionOrder} studioReview={!website&&page.id==='personalise'&&review}
+          onSection={!website&&!preview?selectPart:undefined} onGift={!website&&!preview&&page.id==='gift'?editGiftFromPage:undefined}
+          onCopy={!website&&!preview?editSlot:undefined}
+          renderDesign={website
+            ? guestPage&&(guestPage.useDesign||safeSiteStep>=siteSteps.length)?(onAction)=><PublishedArtwork page={guestPage} photo={productImage} welcome={safeSiteStep===0} onAction={onAction} transparent/>:null
+            : page.useDesign||!canEditOriginal?(onAction)=><PublishedArtwork page={page} photo={productImage} welcome={page.id==='welcome'} onAction={onAction}
+              renderEditor={preview?undefined:editArt} transparent/>:null}
+          designHasAction={(website?guestPage:page)?.layers.some(l=>l.id==='button-copy'&&l.kind==='text'&&l.text.trim())}/>
+        {!website&&<p className="ts-hint">{preview?'Previewing this page without editor controls.':'Click text to edit. Use a section’s Edit button for its backdrop and layout. Drag layer edges to move, corners to resize.'}</p>}
+        {website&&<p className="ts-hint">Your draft designs and the existing site controls. No orders, stock changes or messages.</p>}
+      </section>
+      <aside ref={inspector} className="ts-pane ts-properties">
+        <h2>Properties</h2>
+        {!preview&&<details className="ts-page-settings"><summary>Page settings</summary>
+          <label className="ts-check"><input type="checkbox" checked={page.useDesign} onChange={e=>changePage(p=>({...p,useDesign:e.target.checked}))}/> Show canvas design to guests</label>
+          <label>Page name<input maxLength={60} value={page.title} onChange={e=>changePage(p=>({...p,title:e.target.value}))} onBlur={()=>{if(!page.title.trim())changePage(p=>({...p,title:'Untitled page'}))}}/></label>
+          <div className="ts-actions"><button disabled={index===0} onClick={()=>movePage(-1)}>Move earlier</button><button disabled={index===draft.pages.length-1} onClick={()=>movePage(1)}>Move later</button><button disabled={draft.pages.length>=MAX_PAGES} onClick={()=>addPage(true)}>Duplicate page</button><button disabled={draft.pages.length<=1||canEditOriginal} className="ts-danger" onClick={deletePage}>Remove page</button></div>
+        </details>}
+        {native&&!preview?<div className="ts-native-panel"><h3>Edit {native.slot==='start'?'button label':native.slot}</h3>
+          <label>Website text<textarea aria-label="Website text" autoFocus rows={4} maxLength={native.core||native.detail||native.giftField?60:500} value={native.text} onChange={e=>setNative({...native,text:e.target.value})}
+            onKeyDown={e=>{if(e.key==='Escape')setNative(null);if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))saveSlot()}}/></label>
+          {(native.core||native.detail||native.giftField)&&<div className="ts-field-mapping">
+            <label>Airtable column name<input aria-label="Airtable column name" maxLength={60}
+              placeholder={native.core?CORE_COLUMNS[native.core]:(generatedColumn(native.text,native.detail||native.giftField)??'Type a column name')}
+              value={native.airtableColumn} onChange={e=>setNative({...native,airtableColumn:e.target.value})}/></label>
+            <small>{native.core?'Leave blank to keep '+CORE_COLUMNS[native.core]+'. A different name adds a reporting column without overwriting order data.':'Leave blank to generate a column. A different name changes where new answers go.'}</small>
+            {(native.detail||native.giftField)&&<label className="ts-check"><input type="checkbox" checked={native.required} onChange={e=>setNative({...native,required:e.target.checked})}/> Required answer</label>}
+            {native.core==='company'&&<label className="ts-check"><input type="checkbox" checked={native.hidden} onChange={e=>setNative({...native,hidden:e.target.checked})}/> Hide Company for this event</label>}
+            {native.core==='phone'&&<small>This stays a phone number for collection messages.</small>}
+            {native.core==='email'&&<small>This stays an email address so one guest can’t claim twice.</small>}
+          </div>}
+          {!native.slot.endsWith('-placeholder')&&<>
+            <Colour label="Selected text colour" value={copyStyle.color??draft.guestTheme.text} onChange={color=>updateCopyStyle({color})}/>
+            <div className="ts-fields"><label>Text size<input type="number" min="8" max="90" value={copyStyle.fontSize??''} placeholder="Default" onChange={e=>updateCopyStyle({fontSize:e.target.value===''?null:Number(e.target.value)})}/></label>
+              <label>Text alignment<select value={copyStyle.align??''} onChange={e=>updateCopyStyle({align:e.target.value})}><option value="">Default</option><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
+              <label>Horizontal offset<input type="number" min="-120" max="120" value={copyStyle.x} onChange={e=>updateCopyStyle({x:Number(e.target.value)})}/></label>
+              <label>Vertical offset<input type="number" min="-120" max="120" value={copyStyle.y} onChange={e=>updateCopyStyle({y:Number(e.target.value)})}/></label></div>
+            <button onClick={()=>changePage(p=>{const copyStyles={...p.copyStyles};delete copyStyles[native.slot];return {...p,copyStyles};})}>Reset text formatting</button>
+          </>}
+          <div className="ts-actions"><button className="ts-primary" onClick={saveSlot}>{native.core||native.detail||native.giftField?'Save field & Airtable mapping':'Apply text'}</button><button onClick={()=>setNative(null)}>Cancel</button></div>
+        </div>:partStyle&&!preview?<div className="ts-native-panel">
+          <h3>{part.label}</h3>
+          <Colour label="Section background" value={partStyle.background?.startsWith('#')?partStyle.background:draft.guestTheme.panel} onChange={background=>changeSection(part.id,{background})}/>
+          <div className="ts-actions"><button onClick={()=>changeSection(part.id,{background:'transparent',wallpaper:null})}>Transparent</button><button onClick={()=>changeSection(part.id,{background:null,wallpaper:null})}>Default background</button></div>
+          <Colour label="Section text colour" value={partStyle.text??draft.guestTheme.text} onChange={text=>changeSection(part.id,{text})}/>
+          <div className="ts-fields">
+            <label>Padding<input type="number" min="0" max="48" value={partStyle.padding??''} placeholder="Default" onChange={e=>changeSection(part.id,{padding:e.target.value===''?null:Number(e.target.value)})}/></label>
+            <label>Rounded corners<input type="number" min="0" max="48" value={partStyle.radius??''} placeholder="Default" onChange={e=>changeSection(part.id,{radius:e.target.value===''?null:Number(e.target.value)})}/></label>
+          </div>
+          <label>Section text alignment<select value={partStyle.align??''} onChange={e=>changeSection(part.id,{align:e.target.value})}><option value="">Default</option><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
+          <label>Section wallpaper<select aria-label="Section wallpaper" value={partStyle.wallpaper?.kind??''} onChange={e=>{if(e.target.value==='image'){sectionTarget.current={id:part.id,page:page.id};sectionFile.current.click();}else changeSection(part.id,{wallpaper:e.target.value?{kind:e.target.value}:null});}}>
+            <option value="">None</option>{Object.entries(WALLPAPER_OPTIONS).filter(([k])=>k!=='plain').map(([k,v])=><option key={k} value={k}>{v}</option>)}
+            <option value="image">{partStyle.wallpaper?.kind==='image'?'Uploaded image':'Upload an image'}</option>
+          </select></label>
+          {partStyle.wallpaper?.kind==='image'&&<>
+            <button onClick={()=>{sectionTarget.current={id:part.id,page:page.id};sectionFile.current.click();}}>Replace section image</button>
+            <label>Section image fit<select value={partStyle.wallpaper.fit} onChange={e=>changeSection(part.id,{wallpaper:{...partStyle.wallpaper,fit:e.target.value}})}><option value="cover">Fill section</option><option value="contain">Show full image</option></select></label>
+            <label>Section image position<select value={partStyle.wallpaper.position} onChange={e=>changeSection(part.id,{wallpaper:{...partStyle.wallpaper,position:e.target.value}})}><option value="center">Centre</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+            <label>Section white overlay<input type="range" min="0" max="95" value={partStyle.wallpaper.wash} onChange={e=>changeSection(part.id,{wallpaper:{...partStyle.wallpaper,wash:Number(e.target.value)}})}/></label>
+          </>}
+          {part.optional&&<label className="ts-check"><input type="checkbox" checked={partStyle.hidden} onChange={e=>changeSection(part.id,{hidden:e.target.checked})}/> Hide from guests</label>}
+          {partGroup.length>1&&<div className="ts-actions"><button disabled={partIndex===0} onClick={()=>shiftSection(-1)}>Move up</button><button disabled={partIndex===partGroup.length-1} onClick={()=>shiftSection(1)}>Move down</button></div>}
+          <button onClick={()=>clearSection(part.id)}>Reset section styling</button>
+        </div>:active&&page.useDesign&&!preview ? <>
+          <label>Layer name<input value={active.name} onChange={e=>change(active.id,{name:e.target.value})}/></label>
+          {active.kind==='text'&&<>
+            <label>Text<textarea aria-label="Text" rows={3} value={active.text} onChange={e=>change(active.id,{text:e.target.value})}/></label>
+            <div className="ts-fields"><label>Font<select value={active.font} onChange={e=>change(active.id,{font:e.target.value})}>{Object.keys(FONTS).map(f=><option key={f} value={f}>{({sans:'Sans',rounded:'Rounded',serif:'Serif',mono:'Mono'})[f]}</option>)}</select></label>
+              <label>Size<input type="number" min="8" max="120" value={active.size} onChange={e=>change(active.id,{size:Number(e.target.value)})}/></label></div>
+            <Colour label="Text colour" value={active.fill} onChange={fill=>change(active.id,{fill})}/>
+            <label>Text alignment<select value={active.align} onChange={e=>change(active.id,{align:e.target.value})}>{['left','center','right'].map(a=><option key={a}>{a}</option>)}</select></label>
+            <label className="ts-check"><input type="checkbox" checked={active.bold} onChange={e=>change(active.id,{bold:e.target.checked})}/> Bold</label>
+          </>}
+          {active.kind==='image'&&<><button onClick={()=>{replace.current={pageId:page.id,layerId:active.id};file.current.click()}}>Replace picture</button><label>Image fit<select value={active.fit} onChange={e=>change(active.id,{fit:e.target.value})}><option value="contain">Fit inside</option><option value="cover">Fill frame</option></select></label></>}
+          {active.kind==='shape'&&<Colour label="Shape colour" value={active.fill} onChange={fill=>change(active.id,{fill})}/>}
+          {active.kind!=='text'&&<label>Corner radius<input type="number" min="0" max="120" value={active.radius} onChange={e=>change(active.id,{radius:Number(e.target.value)})}/></label>}
+          <h3>Position & size</h3>
+          <div className="ts-fields">{[['X','x'],['Y','y'],['Width','w'],['Height','h']].map(([label,id])=><label key={id}>{label}<input type="number" value={active[id]} onChange={e=>change(active.id,{[id]:Number(e.target.value)})}/></label>)}</div>
+          <div className="ts-actions ts-align"><button onClick={()=>change(active.id,center(active,'x'))}>Centre across</button><button onClick={()=>change(active.id,center(active,'y'))}>Centre down</button><button onClick={()=>change(active.id,center(active))}>Centre both</button></div>
+          <div className="ts-actions"><button onClick={()=>order(1)}>Bring forward</button><button onClick={()=>order(-1)}>Send back</button><button onClick={()=>add(active.kind,active,true)}>Duplicate</button><button className="ts-danger" onClick={remove}>Delete</button></div>
+        </>:<p>{preview?'Return to editing to change the design.':'Click page text, or choose an item in Layers.'}</p>}
+      </aside>
+    </div>
+  </div>;
+}

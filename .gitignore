@@ -4,3 +4,5 @@ dist/
 .firebase/
 .env*
 .secret.local
+
+template-preview/

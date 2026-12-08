@@ -1,9 +1,10 @@
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: ['src/app.jsx'],
+  entryPoints: ['src/main.jsx'],
   outfile: 'app.js',
   bundle: true,
+  loader: { '.css': 'text' },
   minify: true,
   sourcemap: false,
   legalComments: 'none',

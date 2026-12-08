@@ -9,9 +9,10 @@ await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 await build({
   absWorkingDir: root,
-  entryPoints: ['src/app.jsx'],
+  entryPoints: ['src/main.jsx'],
   outfile: 'dist/app.js',
   bundle: true,
+  loader: { '.css': 'text' },
   minify: true,
   sourcemap: false,
   legalComments: 'none',

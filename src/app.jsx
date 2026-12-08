@@ -1,12 +1,27 @@
-import React, { useState, useEffect, useId, useRef } from 'react';
-import { createRoot } from 'react-dom/client';
+import React, { useContext, useState, useEffect, useId, useRef } from 'react';
+import {GuestPreviewContext,GuestText as GuestCopy,GuestSection,GuestSections,useGuestCopy} from './guest-sections';
+import {EngravingPhoto} from './engraving-placement';
+import GuestLayout,{SITE_IDS,guestVariables} from './guest-layout';
+import {PublishedArtwork} from './guest-artwork';
+import {cleanDraft,pageColour,wallpaperFor,wallpaperStyle} from './template-model';
+import siteTemplate from './published-site.json';
 import EVENT from '../firebase-functions/event-config.json';
 import { validatePersonalisation } from '../firebase-functions/personalisation';
-import StaffScreen from './staff';
+import {MAX_VALUE,publicDetailFields,approvedCoreDetails} from '../firebase-functions/detail-fields';
 import { createRequestId } from './request-id';
 import { withSubmissionRetry } from './submission-retry';
 
 // ─────────────────────────────────────────────────────────────
+const approvedCoreGuestDetails=approvedCoreDetails(EVENT.coreDetails);
+const approvedGuestDetails=publicDetailFields(EVENT.detailFields);
+const activeSite=(()=>{
+  if(!siteTemplate)return null;
+  try{return cleanDraft(siteTemplate)}catch{return null}
+})();
+function eventVisuals(event){
+  return {name:event.name.trim()&&!/^nuvei\b/i.test(event.name.trim())?event.name:'Live Personalisation',
+    dateLabel:event.start&&event.end?(event.start===event.end?event.start:event.start+' to '+event.end):''};
+}
 const TWEAK_DEFAULTS = {
     "style": "nuvei",
     "accent": EVENT.theme.signalBlue,
@@ -50,6 +65,7 @@ async function submitToAirtable(fields, requestId) {
   return airtableRequest('create-redemption', {
     requestId,
     reviewConfirmed: true,
+    ...(fields.customDetails&&{customDetails:fields.customDetails}),
     redemption: {
       name: fields.Name,
       company: fields.Company,
@@ -242,6 +258,7 @@ function Tag({ children, style = {} }) {
 }
 
 function Btn({ children, onClick, disabled, variant = 'primary', style = {} }) {
+  const editing=!!useContext(GuestPreviewContext)?.onCopy;
   const base = {
     width: '100%', height: 54, borderRadius: 999, border: 'none',
     fontFamily: 'var(--display)', fontWeight: 600, fontSize: 15,
@@ -257,7 +274,7 @@ function Btn({ children, onClick, disabled, variant = 'primary', style = {} }) {
     dark:    { background: 'var(--fg)', color: 'var(--bg)' },
   };
   return (
-    <button disabled={disabled} onClick={onClick}
+    <button disabled={disabled&&!editing} aria-disabled={disabled&&editing||undefined} onClick={disabled?undefined:onClick}
       onMouseDown={e => !disabled && (e.currentTarget.style.transform = 'scale(0.98)')}
       onMouseUp={e => (e.currentTarget.style.transform = 'scale(1)')}
       onMouseLeave={e => (e.currentTarget.style.transform = 'scale(1)')}
@@ -267,17 +284,19 @@ function Btn({ children, onClick, disabled, variant = 'primary', style = {} }) {
   );
 }
 
-function StepNavigation({ onBack, onNext, nextLabel = 'Next →', nextDisabled = false, busy = false }) {
+function StepNavigation({ onBack, onNext, nextLabel = 'Next →', nextDisabled = false, busy = false, action='next' }) {
   return <div style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
-    <Btn onClick={onBack} disabled={busy} variant="ghost" style={{ width: 104, flexShrink: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}>← Back</Btn>
-    <Btn onClick={onNext} disabled={nextDisabled || busy} style={{ flex: 1, minWidth: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}>{nextLabel}</Btn>
+    <Btn onClick={onBack} disabled={busy} variant="ghost" style={{ width: 104, flexShrink: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}><GuestCopy slot="back-button">← Back</GuestCopy></Btn>
+    <Btn onClick={onNext} disabled={nextDisabled || busy} style={{ flex: 1, minWidth: 0, fontFamily: 'var(--body)', textTransform: 'none', letterSpacing: 'normal' }}>{busy?nextLabel:<GuestCopy slot={action+'-button'}>{nextLabel}</GuestCopy>}</Btn>
   </div>;
 }
 
-function Field({ label, name, value, onChange, placeholder, type = 'text', hint, hintError, optional, maxLength, rightAdornment, autoComplete, inputMode }) {
+function Field({ label, name, value, onChange, placeholder, type = 'text', hint, hintError, optional, maxLength, rightAdornment, autoComplete, inputMode, copyName=name }) {
   const [focused, setFocused] = useState(false);
   const inputId = useId();
   const hintId = `${inputId}-hint`;
+  const fieldPlaceholder=useGuestCopy(copyName+'-placeholder',placeholder);
+  const view=useContext(GuestPreviewContext);
   return (
     <div style={{ marginBottom: 18 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -285,7 +304,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
           fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: 1.5,
           textTransform: 'uppercase', color: 'var(--fg-dim)',
         }}>
-          {label} {optional && <span style={{ opacity: 0.55 }}>— optional</span>}
+          <GuestCopy slot={copyName+'-label'}>{label}</GuestCopy> {optional && <span style={{ opacity: 0.55 }}>— optional</span>}
         </label>
         {maxLength && (
           <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--fg-dim)' }}>
@@ -301,7 +320,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
         <input
           id={inputId} name={name}
           type={type} value={value} onChange={e => onChange(e.target.value)}
-          placeholder={placeholder} maxLength={maxLength}
+          placeholder={fieldPlaceholder} maxLength={maxLength}
           required={!optional} autoComplete={autoComplete} inputMode={inputMode}
           aria-invalid={hintError || undefined}
           aria-describedby={hint ? hintId : undefined}
@@ -312,16 +331,19 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
             padding: '8px 0', letterSpacing: -0.1,
           }}
         />
+        {view?.onCopy&&<button className="ts-part-edit" type="button" onClick={()=>view.onCopy(copyName+'-placeholder',fieldPlaceholder??'')}>Edit placeholder</button>}
         {rightAdornment && <div style={{ position: 'absolute', right: 0, top: 8 }}>{rightAdornment}</div>}
       </div>
       {hint && (
-        <div id={hintId} role={hintError ? 'alert' : undefined} style={{ marginTop: 6, fontFamily: 'var(--body)', fontSize: 12, color: hintError ? 'var(--accent-text)' : 'var(--fg-dim)' }}>{hint}</div>
+        <div id={hintId} role={hintError ? 'alert' : undefined} style={{ marginTop: 6, fontFamily: 'var(--body)', fontSize: 12, color: hintError ? 'var(--accent-text)' : 'var(--fg-dim)' }}>{hintError?hint:<GuestCopy slot={copyName+'-hint'}>{hint}</GuestCopy>}</div>
       )}
     </div>
   );
 }
 
 function StepHeader({ step, total, title, subtitle, onBack }) {
+  const guestPreview=useContext(GuestPreviewContext);
+  if(guestPreview?.customHeader)return null;
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 28 }}>
@@ -331,7 +353,7 @@ function StepHeader({ step, total, title, subtitle, onBack }) {
             fontFamily: 'var(--mono)', fontSize: 11, letterSpacing: 1.5,
             textTransform: 'uppercase', cursor: 'pointer', padding: 0,
             display: 'flex', alignItems: 'center', gap: 6,
-          }}>← Back</button>
+          }}><GuestCopy slot="back-button">← Back</GuestCopy></button>
         ) : <div />}
         <div style={{ fontFamily: 'var(--mono)', fontSize: 11, letterSpacing: 1.5, color: 'var(--fg-dim)' }}>
           {String(step).padStart(2, '0')} / {String(total).padStart(2, '0')}
@@ -340,10 +362,10 @@ function StepHeader({ step, total, title, subtitle, onBack }) {
       <h1 tabIndex="-1" style={{
         fontFamily: 'var(--display)', fontSize: 34, fontWeight: 700,
         lineHeight: 1.02, letterSpacing: -1.2, color: 'var(--fg)', margin: '0 0 10px',
-      }}>{title}</h1>
+      }}><GuestCopy slot="heading">{title}</GuestCopy></h1>
       {subtitle && (
         <div style={{ fontFamily: 'var(--body)', fontSize: 14, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 30 }}>
-          {subtitle}
+          <GuestCopy slot="description">{subtitle}</GuestCopy>
         </div>
       )}
     </div>
@@ -368,7 +390,7 @@ function ConsentRow() {
   return (
     <div style={{ marginTop: 22 }}>
       <div style={{ fontFamily: 'var(--body)', fontSize: 11, lineHeight: 1.45, color: 'var(--fg-dim)', fontStyle: 'italic' }}>
-        By continuing, you agree to be contacted by The Gift Expert regarding this experience and related offerings. Unsubscribe anytime.
+        <GuestCopy slot="consent">By continuing, you agree to be contacted by The Gift Expert regarding this experience and related offerings. Unsubscribe anytime.</GuestCopy>
       </div>
     </div>
   );
@@ -378,7 +400,8 @@ function ConsentRow() {
 // Gift illustrations
 // ─────────────────────────────────────────────────────────────
 
-function GiftIllustration({ type, name = '', compact = false, stickerImg = null, font }) {
+function GiftIllustration({ type, name = '', compact = false, stickerImg = null, font, product }) {
+  const guestPreview = useContext(GuestPreviewContext);
   const engravingText = useRef(null);
   const [engravingSize, setEngravingSize] = useState(110);
   useEffect(() => {
@@ -394,15 +417,27 @@ function GiftIllustration({ type, name = '', compact = false, stickerImg = null,
     document.fonts?.ready.then(fit);
     return () => { active = false; };
   }, [name, font?.css]);
+  if(product?.engravingPlacement&&name&&(product.engravingPreviewPhoto||product.photo||product.image)){
+    return <EngravingPhoto src={product.engravingPreviewPhoto||product.photo||product.image} alt={product.name+' engraving preview'} text={name} placement={product.engravingPlacement} font={font?.css}/>;
+  }
+  if(product?.studioProduct||(product&&type!=='adaptor'&&!product.stickers)){
+    return <div style={{position:'relative',width:'100%',height:'100%',minHeight:90,display:'grid',placeItems:'center',background:product.photoBackdrop??'transparent',overflow:'hidden'}}>
+      {(product.photo||product.image)?<img alt={product.name} src={product.photo||product.image} style={{width:'100%',height:'100%',objectFit:product.imageFit??'contain'}}/>:
+        <svg viewBox="0 0 64 64" width="44" height="44" role="img" aria-label="No product photo yet" fill="none" stroke={product.colour} strokeWidth="2.5" strokeLinejoin="round">
+          <path d="M9 23h46v12H9zM13 35h38v20H13zM32 23v32M32 23C10 23 13 7 22 11c6 2 10 12 10 12Zm0 0c22 0 19-16 10-12-6 2-10 12-10 12Z"/>
+        </svg>}
+      {name&&<span style={{position:'absolute',bottom:'7%',left:'6%',right:'6%',textAlign:'center',overflowWrap:'anywhere',padding:'4px 8px',borderRadius:6,background:'var(--surface)',color:'var(--fg)',fontFamily:font?.css,fontSize:16}}>{name}</span>}
+    </div>;
+  }
   const configuredProduct = EVENT.products.find(product => product.id === type);
   if (configuredProduct) {
     return (
-      <div style={{ height: '100%', background: '#FAF9F8', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: name ? '26px 12px 30px' : 4, boxSizing: 'border-box' }}>
+      <div style={{ height: '100%', background: guestPreview ? 'var(--bg)' : '#FAF9F8', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', padding: name ? '26px 12px 30px' : 4, boxSizing: 'border-box' }}>
         {name ? (
-          <svg viewBox="30 100 880 1370" role="img" aria-label={`Adaptor preview: ${name} at the top, fixed pre-engraved Nuvei logo below`} style={{ width: '100%', height: '100%', maxHeight: 290 }}>
-            <image href="/images/nuvei-adaptor-studio.png" x="0" y="0" width="941" height="1672" />
+          <svg viewBox="30 100 880 1370" role="img" aria-label={guestPreview ? `Adaptor preview: ${name}` : `Adaptor preview: ${name} at the top, fixed pre-engraved Nuvei logo below`} style={{ width: '100%', height: '100%', maxHeight: 290 }}>
+            <image href={guestPreview?.photo ?? "/images/nuvei-adaptor-studio.png"} x="0" y="0" width="941" height="1672" />
             <text ref={engravingText} x="470" y="350" textAnchor="middle" fill="#d9d9d9" style={{ fontFamily: font?.css, fontSize: engravingSize }}>{name}</text>
-            <svg x="315" y="1170" width="310" height="123" viewBox="548 178 96 38" aria-label="Fixed Nuvei wordmark">
+            {!guestPreview && <svg x="315" y="1170" width="310" height="123" viewBox="548 178 96 38" aria-label="Fixed Nuvei wordmark">
               <defs>
                 <filter id="nuvei-wordmark-grey" colorInterpolationFilters="sRGB">
                   <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -0.2126 -0.7152 -0.0722 0 1" result="ink" />
@@ -411,10 +446,10 @@ function GiftIllustration({ type, name = '', compact = false, stickerImg = null,
                 </filter>
               </defs>
               <image href="/images/nuvei-adaptor-reference.png" x="0" y="0" width="732" height="372" filter="url(#nuvei-wordmark-grey)" />
-            </svg>
+            </svg>}
           </svg>
         ) : (
-          <img src={configuredProduct.image} alt="Black Nuvei travel adaptor reference" style={{ width: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+          <img src={guestPreview?.photo ?? configuredProduct.image} alt={guestPreview ? "Travel adaptor reference" : "Black Nuvei travel adaptor reference"} style={{ width: '100%', maxHeight: '100%', objectFit: 'contain' }} />
         )}
         {name && <div style={{ fontSize: 11, color: '#555', textAlign: 'center', marginTop: 6 }}>Product preview</div>}
       </div>
@@ -492,71 +527,70 @@ function GiftIllustration({ type, name = '', compact = false, stickerImg = null,
 // ─────────────────────────────────────────────────────────────
 
 function WelcomeScreen({ onStart, eventName, venue, lineCopy, mobile }) {
+  const guestPreview=useContext(GuestPreviewContext);
   return (
     <div style={{
       height: '100%', display: 'flex', flexDirection: 'column',
       boxSizing: 'border-box', padding: mobile ? '24px 20px 20px' : '40px 24px 24px', position: 'relative', overflow: 'hidden',
     }}>
-      <div style={{
+      {!guestPreview&&<div style={{
         position: 'absolute', inset: 0,
         backgroundImage: 'linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px)',
         backgroundSize: '40px 40px',
         opacity: 0.35, pointerEvents: 'none',
-      }} />
-      <div style={{ position: 'relative', zIndex: 1 }}>
+      }} />}<GuestSections>
+      <GuestSection id="welcome-hero" label="Welcome header" style={{ position: 'relative', zIndex: 1, flex:1, display:'flex', flexDirection:'column' }}>
         <div style={{ display: 'flex', gap: 6, marginBottom: 24, flexWrap: 'wrap' }}>
-          <Tag>Live</Tag>
+          <Tag><GuestCopy slot="live-tag">Live</GuestCopy></Tag>
         </div>
-      </div>
-
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', position: 'relative', zIndex: 1 }}>
         <h1 tabIndex="-1" style={{
           fontFamily: 'var(--display)', fontSize: 56, fontWeight: 800,
           lineHeight: 0.92, letterSpacing: -2.5, color: 'var(--fg)', textTransform: 'uppercase', margin: 0, outline: 'none',
         }}>
-          Live<br/>
+          <GuestCopy slot="heading" fallback="Live custom Booth"><>Live<br/>
           <span style={{ color: 'var(--accent-text)', fontStyle: 'italic', fontWeight: 500 }}>custom</span><br/>
-          Booth
+          Booth</></GuestCopy>
         </h1>
         <div style={{
           marginTop: 16, fontFamily: 'var(--mono)', fontSize: 10,
           letterSpacing: 2, textTransform: 'uppercase', color: 'var(--fg)',
         }}>
-          {EVENT.brand} · {EVENT.dateLabel}
+          <GuestCopy slot="date-label">{guestPreview ? guestPreview.dateLabel || 'Event edition' : `${EVENT.brand} · ${EVENT.dateLabel}`}</GuestCopy>
         </div>
         <div style={{ marginTop: 22, fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, maxWidth: 320 }}>
-          {lineCopy}
+          <GuestCopy slot="description" fallback={typeof lineCopy==='string'?lineCopy:'Personalise your event gift, then collect it at the booth.'}>{lineCopy}</GuestCopy>
         </div>
-      </div>
+      </div></GuestSection>
 
-      <div style={{ position: 'relative', zIndex: 1 }}>
+      <GuestSection id="welcome-actions" label="Start area" style={{ position: 'relative', zIndex: 1 }}>
         <div style={{
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
           marginBottom: 18, fontFamily: 'var(--mono)', fontSize: 10,
           letterSpacing: 1.5, color: 'var(--fg-dim)', textTransform: 'uppercase',
         }}>
-          <span>// {eventName}</span>
+          <GuestCopy slot="event-signature">{'// '+eventName}</GuestCopy>
         </div>
-        <Btn onClick={onStart}>Start →</Btn>
+        <Btn onClick={onStart}><GuestCopy slot="start">Start →</GuestCopy></Btn>
         <div style={{
           marginTop: 14, textAlign: 'center',
           fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--fg-dim)', letterSpacing: 1.2,
         }}>
-          One per guest · Collect on-site
+          <GuestCopy slot="welcome-footer">One per guest · Collect on-site</GuestCopy>
         </div>
-      </div>
+      </GuestSection></GuestSections>
     </div>
   );
 }
 
-function DetailsScreen({ data, setData, onNext, onBack, mobile }) {
+function DetailsScreen({ data, setData, onNext, onBack, mobile, detailFields=[], coreDetails={} }) {
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email);
   const validPhone = /^\+65[89]\d{7}$/.test(data.phone.replace(/[\s-]/g, ''));
   const valid =
     data.name.trim().length > 0 &&
-    data.company.trim().length > 0 &&
+    (coreDetails.company?.hidden||data.company.trim().length > 0) &&
     validEmail &&
-    validPhone;
+    validPhone && detailFields.every(f=>!f.required||data.customDetails?.[f.id]?.trim());
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', padding: mobile ? '24px 20px 20px' : '40px 24px 24px' }}>
@@ -565,33 +599,35 @@ function DetailsScreen({ data, setData, onNext, onBack, mobile }) {
         title="Your details."
         subtitle="Enter your details for your personalised gift."
       />
-      <div style={{ flex: 1, overflowY: 'auto', margin: mobile ? '0 -20px' : '0 -24px', padding: mobile ? '0 20px 20px' : '0 24px 20px' }}>
-        <Field label="Full name" name="name" autoComplete="name" maxLength={100} value={data.name} onChange={v => setData({ ...data, name: v })} placeholder="Jane Tan"/>
-        <Field label="Company" name="company" autoComplete="organization" maxLength={100} value={data.company} onChange={v => setData({ ...data, company: v })} placeholder="Your company"/>
+      <GuestSections><GuestSection id="details-fields" label="Details form" style={{ flex: 1, overflowY: 'auto', margin: mobile ? '0 -20px' : '0 -24px', padding: mobile ? '0 20px 20px' : '0 24px 20px' }}>
+        <Field label={coreDetails.name?.label||"Full name"} name="name" autoComplete="name" maxLength={100} value={data.name} onChange={v => setData({ ...data, name: v })} placeholder="Jane Tan"/>
+        {!coreDetails.company?.hidden&&<Field label={coreDetails.company?.label||"Company"} name="company" autoComplete="organization" maxLength={100} value={data.company} onChange={v => setData({ ...data, company: v })} placeholder="Your company"/>}
         <Field
-          label="Company email" name="email" autoComplete="email" inputMode="email"
+          label={coreDetails.email?.label||"Company email"} name="email" autoComplete="email" inputMode="email"
           value={data.email} onChange={v => setData({ ...data, email: v })}
           placeholder="you@company.com" type="email" maxLength={254}
           hint="One gift per email address across the whole event."
         />
         <Field
-          label="Mobile" name="phone" autoComplete="tel" inputMode="tel"
+          label={coreDetails.phone?.label||"Mobile"} name="phone" autoComplete="tel" inputMode="tel"
           value={data.phone} onChange={v => setData({ ...data, phone: v })}
           placeholder="+65 9123 4567" type="tel"
           hint={data.phone && !validPhone ? 'Enter a valid SG mobile number, e.g. +6591234567' : 'Contact number for your order.'}
         />
+        {detailFields.map(f=><Field key={f.id} name={'detail-'+f.id} label={f.label} optional={!f.required} maxLength={MAX_VALUE}
+          value={data.customDetails?.[f.id]??''} onChange={value=>setData({...data,customDetails:{...data.customDetails,[f.id]:value}})}/>)}
         <ConsentRow />
-      </div>
-      <StepNavigation onBack={onBack} onNext={onNext} nextDisabled={!valid} />
+      </GuestSection>
+      <GuestSection id="details-actions" label="Details buttons"><StepNavigation onBack={onBack} onNext={onNext} nextDisabled={!valid} /></GuestSection></GuestSections>
     </div>
   );
 }
 
 function GiftCard({ gift, selected, onSelect, showInventory }) {
+  const view=useContext(GuestPreviewContext);
   const out = gift.remaining === 0;
   const unknown = !Number.isSafeInteger(gift.remaining);
-  return (
-    <button
+  const card=<button
       onClick={() => !out && !unknown && onSelect(gift.id)}
       disabled={out || unknown}
       aria-pressed={selected}
@@ -606,7 +642,7 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
     >
       <div style={{ display: 'flex', alignItems: 'stretch', overflow: 'hidden', borderRadius: 16 }}>
         <div style={{ width: 120, height: 100, flexShrink: 0, background: gift.id === 'card' ? '#fff' : 'var(--surface-2)', padding: gift.id === 'card' ? 14 : 0, boxSizing: 'border-box' }}>
-          <GiftIllustration type={gift.id} />
+          <GiftIllustration type={gift.id} product={gift} />
         </div>
         <div style={{ flex: 1, padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
@@ -629,8 +665,8 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
           )}
         </div>
       </div>
-    </button>
-  );
+    </button>;
+  return view?.onGift?<div>{card}<button className="ts-part-edit ts-edit-gift" type="button" onClick={()=>view.onGift(gift.id)}>Edit {gift.name}</button></div>:card;
 }
 
 function GiftPickerScreen({ gifts, selected, setSelected, onNext, onBack, showInventory, mobile, inventoryError, onRefresh }) {
@@ -638,13 +674,13 @@ function GiftPickerScreen({ gifts, selected, setSelected, onNext, onBack, showIn
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', padding: mobile ? `24px ${px}px 20px` : `40px ${px}px 24px` }}>
       <StepHeader step={2} total={4} onBack={onBack} title="Your gift." subtitle={gifts.length === 1 ? 'Personalise your event gift.' : `Choose from ${gifts.length} event gifts.`}/>
-      {inventoryError && <div role="alert" style={{ marginBottom: 16 }}>{inventoryError}<button onClick={onRefresh}>Check again</button></div>}
-      <div style={{ flex: 1, overflowY: 'auto', margin: `0 -${px}px`, padding: `0 ${px}px` }}>
+      {inventoryError && <div role="alert" style={{ marginBottom: 16 }}>{inventoryError}{onRefresh&&<button onClick={onRefresh}>Check again</button>}</div>}
+      <GuestSections><GuestSection id="gift-list" label="Gift cards" style={{ flex: 1, overflowY: 'auto', margin: `0 -${px}px`, padding: `0 ${px}px` }}>
         {gifts.map(g => (
           <GiftCard key={g.id} gift={g} selected={selected === g.id} onSelect={setSelected} showInventory={showInventory}/>
         ))}
-      </div>
-      <StepNavigation onBack={onBack} onNext={onNext} nextDisabled={!selected || !(gifts.find(gift => gift.id === selected)?.remaining > 0)} />
+      </GuestSection>
+      <GuestSection id="gift-actions" label="Gift buttons"><StepNavigation onBack={onBack} onNext={onNext} nextDisabled={!selected || !(gifts.find(gift => gift.id === selected)?.remaining > 0)} /></GuestSection></GuestSections>
     </div>
   );
 }
@@ -688,101 +724,108 @@ function StickerPicker({ stickers, value, onChange }) {
   );
 }
 
-function ReviewScreen({ gift, personalisation, font, data, onSubmit, onBack, submitting, submitError, mobile }) {
+function ReviewScreen({ gift, personalisation, font, data, onSubmit, onBack, submitting, submitError, mobile, detailFields=[] }) {
+  const guestPreview=useContext(GuestPreviewContext);
   const [checked, setChecked] = useState(false);
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
   return <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-    <div style={{ flex: 1, overflowY: 'auto', padding: mobile ? '24px 20px' : '40px 24px' }}>
-      <h1 ref={heading} tabIndex={-1} style={{ fontSize: 28 }}>Check before submitting.</h1>
-      <p>Please check the spelling, capitalisation, font and contact number.</p>
-      <TicketRow k="Gift" v={gift.name} />
-      <TicketRow k="Engraving" v={personalisation.trim().normalize('NFC')} highlight />
-      <TicketRow k="Font" v={font.name} />
-      <TicketRow k="Bottom" v="Pre-engraved Nuvei logo" />
-      <TicketRow k="For" v={data.name} />
-      <TicketRow k="Contact" v={data.phone} />
-      <TicketRow k="Email" v={data.email} />
+    <GuestSection id="review-content" label="Review form" style={{ flex: 1, overflowY: 'auto', padding: mobile ? '24px 20px' : '40px 24px' }}>
+      <h1 ref={heading} tabIndex={-1} style={{ fontSize: 28 }}><GuestCopy slot="review-heading">Check before submitting.</GuestCopy></h1>
+      <p><GuestCopy slot="review-note">Please check the spelling, capitalisation, font and contact number.</GuestCopy></p>
+      <TicketRow k="Gift" slot="review-gift" v={gift.name} />
+      <TicketRow slot="review-decoration" k={gift.studioProduct?'Personalisation':'Engraving'} v={personalisation.trim().normalize('NFC')} highlight />
+      <TicketRow k="Font" slot="review-font" v={font.name} />
+      {!guestPreview && <TicketRow k="Bottom" v="Pre-engraved Nuvei logo" />}
+      <TicketRow k="For" slot="review-for" v={data.name} />
+      <TicketRow k="Contact" slot="review-contact" v={data.phone} />
+      <TicketRow k="Email" slot="review-email" v={data.email} />
+      {detailFields.map(f=>data.customDetails?.[f.id]?.trim()?<TicketRow key={f.id} k={f.label} v={data.customDetails[f.id].trim()}/>:null)}
       <p>One gift per email address for the whole event. Once submitted, you cannot cancel or change your engraving.</p>
       <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start', lineHeight: 1.5 }}>
         <input type="checkbox" checked={checked} disabled={submitting} onChange={event => setChecked(event.target.checked)} style={{ marginTop: 5 }} />
         I have checked my name and font and understand that no cancellation is allowed after submission.
       </label>
-    </div>
-    <div style={{ padding: mobile ? '12px 20px 20px' : '12px 24px 24px', borderTop: '1px solid var(--line)' }}>
+    </GuestSection>
+    <GuestSection id="review-actions" label="Review buttons" style={{ padding: mobile ? '12px 20px 20px' : '12px 24px 24px', borderTop: '1px solid var(--line)' }}>
       {submitError && <p role="alert">{submitError}</p>}
-      <StepNavigation onBack={onBack} onNext={onSubmit} busy={submitting} nextDisabled={!checked || submitting} nextLabel={submitting ? 'Submitting…' : 'Submit order →'} />
-    </div>
+      <StepNavigation onBack={onBack} onNext={onSubmit} busy={submitting} nextDisabled={!checked || submitting} action="submit" nextLabel={submitting ? 'Submitting…' : 'Submit order →'} />
+    </GuestSection>
   </div>;
 }
 
-function PersonaliseScreen({ gift, personalisation, setPersonalisation, fontId, setFontId, data, onNext, onBack, submitting, submitError, mobile }) {
+function PersonaliseScreen({ gift, personalisation, setPersonalisation, fontId, setFontId, data, setData, onNext, onBack, submitting, submitError, mobile, studioReview=false, detailFields=[] }) {
   const [reviewing, setReviewing] = useState(false);
   const selectedFont = gift.personalisation.fonts.find(font => font.id === fontId);
   const topValid = !!validatePersonalisation(gift, personalisation, fontId);
-  const valid = topValid;
+  const giftQuestions=gift.detailFields??[];
+  const valid = topValid&&giftQuestions.every(f=>!f.required||data.customDetails?.[f.id]?.trim());
   const isSticker = !!gift.stickers;
   const selectedSticker = isSticker ? (gift.stickers.find(s => s.id === personalisation) || null) : null;
   const px = mobile ? 20 : 24;
-  if (reviewing) return <ReviewScreen gift={gift} personalisation={personalisation} font={selectedFont} data={data} onSubmit={onNext} onBack={() => setReviewing(false)} submitting={submitting} submitError={submitError} mobile={mobile} />;
+  if (reviewing||studioReview) return <ReviewScreen detailFields={[...detailFields,...giftQuestions]} gift={gift} personalisation={personalisation} font={selectedFont} data={data} onSubmit={onNext} onBack={() => setReviewing(false)} submitting={submitting} submitError={submitError} mobile={mobile} />;
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
       {/* Scrollable content */}
       <div style={{ flex: 1, overflowY: 'auto', padding: mobile ? `24px ${px}px 16px` : `40px ${px}px 16px` }}>
         <StepHeader step={3} total={4} onBack={onBack} title="Make it yours."/>
-        <div style={{
+        <GuestSections><GuestSection id="product-preview" label="Product preview" style={{
           background: 'var(--surface-2)', borderRadius: 18, aspectRatio: '5/4',
           marginBottom: 22, position: 'relative', overflow: 'hidden',
         }}>
           <GiftIllustration
             type={gift.id}
+            product={gift}
             name={isSticker ? '' : (personalisation || gift.samplePlaceholder)}
             stickerImg={selectedSticker?.img || null}
             font={selectedFont}
           />
-        </div>
+        </GuestSection>
 
-        {isSticker ? (
+        <GuestSection id="decoration-fields" label="Personalisation field">{isSticker ? (
           <StickerPicker stickers={gift.stickers} value={personalisation} onChange={setPersonalisation} />
         ) : (
           <><Field
-            label="Top engraving" name="decoration" autoComplete="off" value={personalisation}
+            label={gift.inputLabel||(gift.studioProduct?'Personalisation text':'Top engraving')} name="decoration" copyName={gift.inputLabel||gift.inputPlaceholder?'gift-input-'+gift.id:'decoration'} autoComplete="off" value={personalisation}
             onChange={setPersonalisation}
-            placeholder="e.g. Jane or Catherine"
-            hint={personalisation.length > 0 && !topValid ? 'Enter text without Chinese characters.' : 'Text resizes to fit. Chinese characters are not supported.'}
+            placeholder={gift.inputPlaceholder||"e.g. Jane or Catherine"}
+            hint={gift.studioProduct?'Enter a single line of text for the sample preview.':personalisation.length > 0 && !topValid ? 'Enter text without Chinese characters.' : 'Text resizes to fit. Chinese characters are not supported.'}
             hintError={personalisation.length > 0 && !topValid}
           />
           </>
         )}
-        <fieldset style={{ border: 0, padding: 0, margin: '8px 0 16px' }}>
-          <legend style={{ fontSize: 13, marginBottom: 10 }}>Engraving font</legend>
+          {giftQuestions.map(f=><Field key={f.id} name={'gift-question-'+f.id} label={f.label} optional={!f.required} maxLength={MAX_VALUE}
+            value={data.customDetails?.[f.id]??''} onChange={value=>setData({...data,customDetails:{...data.customDetails,[f.id]:value}})}/>)}
+        </GuestSection>
+        <GuestSection id="font-options" label="Font options"><fieldset style={{ border: 0, padding: 0, margin: '8px 0 16px' }}>
+          <legend style={{ fontSize: 13, marginBottom: 10 }}><GuestCopy slot="font-label">{gift.studioProduct?'Text font':'Engraving font'}</GuestCopy></legend>
           {gift.personalisation.fonts.map(font => (
             <label key={font.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', fontFamily: font.css }}>
               <input type="radio" name="engraving-font" value={font.id} checked={fontId === font.id} onChange={() => setFontId(font.id)} />
               {font.name}
             </label>
           ))}
-          <p style={{ fontSize: 12, color: 'var(--fg-dim)' }}>Preview only. Final engraving may vary.</p>
-        </fieldset>
+          <p style={{ fontSize: 12, color: 'var(--fg-dim)' }}><GuestCopy slot="font-note">{gift.studioProduct?'Sample placement only. Check production placement separately.':'Preview only. Final engraving may vary.'}</GuestCopy></p>
+        </fieldset></GuestSection></GuestSections>
       </div>
 
       {/* Sticky Confirm at bottom */}
-      <div style={{ padding: `12px ${px}px ${mobile ? 20 : 24}px`, borderTop: '1px solid var(--line)' }}>
+      <GuestSection id="personalise-actions" label="Personalise buttons" style={{ padding: `12px ${px}px ${mobile ? 20 : 24}px`, borderTop: '1px solid var(--line)' }}>
         {submitError && (
           <div role="alert" aria-live="assertive" style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--error)', letterSpacing: 1.2, marginBottom: 10, textAlign: 'center' }}>
             {submitError}
           </div>
         )}
-        <StepNavigation onBack={onBack} onNext={() => setReviewing(true)} busy={submitting} nextDisabled={!valid} nextLabel="Review order →" />
-      </div>
+        <StepNavigation onBack={onBack} onNext={() => setReviewing(true)} busy={submitting} nextDisabled={!valid} nextLabel="Review order →" action="review" />
+      </GuestSection>
     </div>
   );
 }
 
-function TicketRow({ k, v, highlight, smallCaps }) {
+function TicketRow({ k, v, highlight, smallCaps,slot }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '8px 0' }}>
-      <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: 1.5, color: 'var(--fg-dim)', textTransform: 'uppercase' }}>{k}</div>
+      <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: 1.5, color: 'var(--fg-dim)', textTransform: 'uppercase' }}>{slot?<GuestCopy slot={slot}>{k}</GuestCopy>:k}</div>
       <div style={{
         fontFamily: 'var(--display)',
         fontSize: highlight ? 16 : 14, fontWeight: highlight ? 700 : 500,
@@ -796,6 +839,7 @@ function TicketRow({ k, v, highlight, smallCaps }) {
 }
 
 function TicketScreen({ ticket, gift, personalisation, fontId, data, onCollect, mobile, trackingToken }) {
+  const guestPreview=useContext(GuestPreviewContext);
   const [status, setStatus] = useState('Queued');
   const [offline, setOffline] = useState(false);
   useEffect(() => {
@@ -817,11 +861,11 @@ function TicketScreen({ ticket, gift, personalisation, fontId, data, onCollect, 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflowY: 'auto', boxSizing: 'border-box', padding: mobile ? '24px 20px 20px' : '40px 24px 24px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 30, flexShrink: 0 }}>
-        <Tag>Ticket</Tag>
+        <Tag><GuestCopy slot="ticket-tag">Ticket</GuestCopy></Tag>
         <div style={{ fontFamily: 'var(--mono)', fontSize: 11, letterSpacing: 1.5, color: 'var(--fg-dim)' }}>04 / 04</div>
       </div>
 
-      <div style={{
+      <GuestSections><GuestSection id="ticket-card" label="Ticket card" style={{
         background: 'var(--surface)', borderRadius: 22, flexShrink: 0,
         border: '1px solid var(--line)', padding: 24,
         position: 'relative', overflow: 'hidden',
@@ -831,42 +875,42 @@ function TicketScreen({ ticket, gift, personalisation, fontId, data, onCollect, 
           color: 'var(--fg-dim)', textTransform: 'uppercase',
           display: 'flex', justifyContent: 'space-between', marginBottom: 18,
         }}>
-          <span>Powered by The Gift Expert</span>
+          <GuestCopy slot="ticket-brand">Powered by The Gift Expert</GuestCopy>
         </div>
         <h1 tabIndex="-1" style={{
           fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace', fontSize: mobile ? 22 : 25, fontWeight: 600,
           lineHeight: 1.4, letterSpacing: 'normal', fontVariantLigatures: 'none', overflowWrap: 'anywhere', color: 'var(--fg)', margin: '0 0 8px', outline: 'none',
         }}>{ticket}</h1>
         <div style={{ fontFamily: 'var(--body)', fontSize: 13, color: 'var(--fg-dim)', marginBottom: 22 }}>
-          Order reference · Save this screen for collection.
+          <GuestCopy slot="ticket-note">Order reference · Save this screen for collection.</GuestCopy>
         </div>
         <div style={{ borderTop: '1px dashed var(--line)', margin: '0 -24px 20px' }} />
-        <TicketRow k="Gift" v={gift.name} />
-        <TicketRow k="Top" v={(gift.stickers
+        <TicketRow slot="ticket-gift" k="Gift" v={gift.name} />
+        <TicketRow slot="ticket-decoration" k={gift.studioProduct?'Personalisation':'Top'} v={(gift.stickers
           ? (gift.stickers.find(s => s.id === personalisation)?.name ?? personalisation)
           : personalisation) || '—'} highlight />
-        <TicketRow k="Bottom" v="Pre-engraved Nuvei logo" />
-        <TicketRow k="Font" v={gift.personalisation.fonts.find(font => font.id === fontId)?.name} />
-        <TicketRow k="For" v={data.name} />
-        <TicketRow k="Contact" v={data.phone} />
-      </div>
+        {!guestPreview && <TicketRow k="Bottom" v="Pre-engraved Nuvei logo" />}
+        <TicketRow slot="ticket-font" k="Font" v={gift.personalisation.fonts.find(font => font.id === fontId)?.name} />
+        <TicketRow slot="ticket-for" k="For" v={data.name} />
+        <TicketRow slot="ticket-contact" k="Contact" v={data.phone} />
+      </GuestSection>
 
-      <div role="status" aria-live="polite" style={{
+      <GuestSection id="ticket-status" label="Status card" role="status" aria-live="polite" style={{
         marginTop: 20, padding: '18px 20px', flexShrink: 0,
         background: 'var(--surface)', color: 'var(--fg)',
         borderRadius: 14, border: '1px solid var(--line)',
       }}>
-        <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase', opacity: 0.7, marginBottom: 4 }}>Status</div>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase', opacity: 0.7, marginBottom: 4 }}><GuestCopy slot="status-label">Status</GuestCopy></div>
         <div style={{ fontFamily: 'var(--display)', fontSize: 20, fontWeight: 700, letterSpacing: -0.5 }}>
           {{ Queued: 'Order received', Decorating: 'Engraving in progress', Ready: 'Ready for collection', Collected: 'Collected' }[status] || 'Order received'}
         </div>
         <div style={{ marginTop: 4, fontFamily: 'var(--body)', fontSize: 13, opacity: 0.75 }}>
-          {offline ? 'Your order is saved. Ask the booth team for a status update.' : 'Show your order reference when collecting at the booth.'}
+          {offline ? 'Your order is saved. Ask the booth team for a status update.' : <GuestCopy slot="collection-note">Show your order reference when collecting at the booth.</GuestCopy>}
         </div>
-      </div>
+      </GuestSection>
 
       <div style={{ flex: 1 }} />
-      <div style={{ flexShrink: 0, marginTop: 16 }}><Btn onClick={onCollect} variant="dark">I've saved my reference ✓</Btn></div>
+      <GuestSection id="ticket-actions" label="Ticket button" style={{ flexShrink: 0, marginTop: 16 }}><Btn onClick={onCollect} variant="dark"><GuestCopy slot="collection-button">I've saved my reference ✓</GuestCopy></Btn></GuestSection></GuestSections>
     </div>
   );
 }
@@ -875,37 +919,37 @@ function DoneScreen({ onRestart, data, gift, personalisation, mobile }) {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', padding: mobile ? '24px 20px 20px' : '40px 24px 24px' }}>
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-        <Tag style={{ alignSelf: 'flex-start', marginBottom: 24 }}>Order received</Tag>
+        <GuestSections><GuestSection id="done-message" label="Thank-you message"><Tag style={{ display:'inline-block', alignSelf: 'flex-start', marginBottom: 24 }}><GuestCopy slot="done-tag">Order received</GuestCopy></Tag>
         <h1 tabIndex="-1" style={{
           fontFamily: 'var(--display)', fontSize: 48, fontWeight: 800,
           lineHeight: 0.95, letterSpacing: -2, color: 'var(--fg)', textTransform: 'uppercase', margin: '0 0 18px', outline: 'none',
         }}>
-          Thanks,<br/>
+          <GuestCopy slot="done-heading">Thanks,</GuestCopy><br/>
           <span style={{ color: 'var(--accent-text)', fontStyle: 'italic', fontWeight: 500, textTransform: 'none' }}>
             {data.name.split(' ')[0]}.
           </span>
         </h1>
         <div style={{ fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 12 }}>
-          Your <b style={{ color: 'var(--fg)' }}>{gift.name}</b> order is saved. We’ll send you an SMS when it’s ready to collect at the booth.
+          <GuestCopy slot="done-note" fallback="Your {gift} order is saved. We’ll send you an SMS when it’s ready to collect at the booth." values={{gift:gift.name}}>Your <b style={{ color: 'var(--fg)' }}>{gift.name}</b> order is saved. We’ll send you an SMS when it’s ready to collect at the booth.</GuestCopy>
         </div>
-        <div style={{ fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 30 }}>
-          Show it off. Tag{' '}
+        </GuestSection><GuestSection id="done-promo" label="Social and contact card" optional><div style={{ fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 30 }}>
+          <GuestCopy slot="social-note">Show it off. Tag</GuestCopy>{' '}
           <a href="https://www.instagram.com/thegiftexpert_sg/" target="_blank" rel="noopener noreferrer"
             style={{ color: 'var(--fg)', fontWeight: 600, textDecoration: 'none', borderBottom: '1px solid var(--accent)' }}>
-            @thegiftexpert_sg
+            <GuestCopy slot="social-label">@thegiftexpert_sg</GuestCopy>
           </a>
         </div>
         <div style={{ background: 'var(--surface)', borderRadius: 14, padding: 16, border: '1px solid var(--line)' }}>
           <div style={{ fontFamily: 'var(--display)', fontSize: 16, fontWeight: 600, color: 'var(--fg)', letterSpacing: -0.2, marginBottom: 8 }}>
-            Bring the TGE Live Experience to your next event.
+            <GuestCopy slot="contact-note">Bring the TGE Live Experience to your next event.</GuestCopy>
           </div>
           <a href={CONFIG.CONTACT_FORM_URL} target="_blank" rel="noopener noreferrer"
             style={{ fontFamily: 'var(--mono)', fontSize: 11, letterSpacing: 1.2, color: 'var(--accent-text)', textDecoration: 'none', textTransform: 'uppercase' }}>
-            Get in Touch →
+            <GuestCopy slot="contact-label">Get in Touch →</GuestCopy>
           </a>
-        </div>
+        </div></GuestSection></GuestSections>
       </div>
-      <Btn onClick={onRestart} variant="ghost">Back to start</Btn>
+      <GuestSection id="done-actions" label="Return button"><Btn onClick={onRestart} variant="ghost"><GuestCopy slot="return-button">Back to start</GuestCopy></Btn></GuestSection>
     </div>
   );
 }
@@ -1013,7 +1057,7 @@ const INITIAL_GIFTS = EVENT.products;
 // App
 // ─────────────────────────────────────────────────────────────
 
-function App() {
+export default function App() {
   const [tweaks, setTweaksState] = useState(() => {
     try {
       const saved = localStorage.getItem(`lc.tweaks.${EVENT.id}.official-v1`);
@@ -1069,6 +1113,7 @@ function App() {
   useEffect(() => {
     if (selectedGiftId) {
       setPersonalisation(''); // reset when gift changes
+      setData(prev=>({...prev,customDetails:Object.fromEntries(approvedGuestDetails.map(f=>[f.id,prev.customDetails?.[f.id]??'']))}));
       setFontId(EVENT.products.find(product => product.id === selectedGiftId).personalisation.fonts[0].id);
     }
   }, [selectedGiftId]);
@@ -1144,6 +1189,7 @@ function App() {
     setSubmitting(true);
     setSubmitError('');
     try {
+      const activeDetails=[...approvedGuestDetails,...publicDetailFields(selectedGift.detailFields)];
       const fields = {
         Name:       data.name,
         Company:    data.company,
@@ -1152,6 +1198,7 @@ function App() {
         Gift:       selectedGift.name.toLowerCase(),
         Decoration: validated.decoration,
         Font: fontId,
+        ...(activeDetails.length?{customDetails:Object.fromEntries(activeDetails.map(f=>[f.id,data.customDetails?.[f.id]??'']))}:{}),
       };
       const fingerprint = JSON.stringify(fields);
       if (retryRequest.current?.fingerprint !== fingerprint) retryRequest.current = { fingerprint, id: createRequestId() };
@@ -1178,14 +1225,14 @@ function App() {
 
   const screenMap = {
     0: <WelcomeScreen
-          eventName={tweaks.eventName} venue={tweaks.venue}
+          eventName={activeSite?eventVisuals(activeSite.event).name:tweaks.eventName} venue={tweaks.venue}
           lineCopy={<>Personalise your travel adaptor. Choose your text and font, then collect at the booth.</>}
           onStart={() => go(1)} mobile={isPhone} />,
-    1: <DetailsScreen data={data} setData={setData} onNext={() => go(2)} onBack={() => go(0)} mobile={isPhone} />,
+    1: <DetailsScreen coreDetails={approvedCoreGuestDetails} detailFields={approvedGuestDetails} data={data} setData={setData} onNext={() => go(2)} onBack={() => go(0)} mobile={isPhone} />,
     2: <GiftPickerScreen gifts={gifts} selected={selectedGiftId} setSelected={setSelectedGiftId}
           inventoryError={inventoryError} onRefresh={refreshInventory}
           showInventory={tweaks.showInventory} onNext={() => go(3)} onBack={() => go(1)} mobile={isPhone} />,
-    3: <PersonaliseScreen gift={selectedGift} personalisation={personalisation}
+    3: <PersonaliseScreen setData={setData} detailFields={approvedGuestDetails} gift={selectedGift} personalisation={personalisation}
           data={data}
           fontId={fontId} setFontId={setFontId}
           setPersonalisation={setPersonalisation} onNext={submitRedemption} onBack={() => go(2)}
@@ -1197,6 +1244,11 @@ function App() {
     5: <DoneScreen data={data} gift={selectedGift} personalisation={personalisation} onRestart={restart} mobile={isPhone} />,
   };
 
+  const designedPage=activeSite?.pages.find(p=>p.id===SITE_IDS[step]);
+  const hasArt=!!designedPage?.useDesign;
+  const hasAction=designedPage?.layers.some(l=>l.id==='button-copy'&&l.kind==='text'&&l.text.trim());
+  const publishedTheme=activeSite?.guestTheme;
+  const pageWallpaper=activeSite?wallpaperFor(activeSite,designedPage):null;
   const showPips = step >= 1 && step <= 3;
 
   const label = `0${step+1} ${['Welcome','Details','Gift','Personalise','Ticket','Done'][step]}`;
@@ -1208,36 +1260,69 @@ function App() {
     <div data-screen-label={label} className={`style-${tweaks.style}`}
       style={{
         position: 'fixed', inset: 0, zIndex: 10,
-        background: isPhone ? 'var(--bg)' : EVENT.theme.coreNavy,
+        background: isPhone ? 'var(--bg)' : (publishedTheme?.frame??EVENT.theme.coreNavy),
+        ...(publishedTheme?guestVariables(publishedTheme):{}),
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
       <div style={{
         width: '100%',
         maxWidth: isPhone ? undefined : 480,
         height: isPhone ? '100%' : 'min(860px, calc(100% - 48px))',
-        background: 'var(--bg)', color: 'var(--fg)',
+        backgroundColor: publishedTheme?pageColour(publishedTheme,designedPage):'var(--bg)', color: 'var(--fg)',
+        ...wallpaperStyle(pageWallpaper),
         display: 'flex', flexDirection: 'column', overflow: 'hidden',
         borderRadius: isPhone ? 0 : 24,
         boxShadow: isPhone ? 'none' : '0 32px 80px rgba(0,0,0,0.5)',
       }}>
-        <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
-          <div className="screen" key={step} style={{ position: 'absolute', inset: 0 }}>{screenMap[step]}</div>
-        </div>
-        {pips}
+        <GuestPreviewContext.Provider value={activeSite?{customHeader:hasArt,copy:designedPage?.copy,copyStyles:designedPage?.copyStyles,sections:designedPage?.sections,sectionOrder:designedPage?.sectionOrder,dateLabel:eventVisuals(activeSite.event).dateLabel,photo:EVENT.products[0].image}:null}>
+          <GuestLayout step={step} screen={screenMap[step]} pips={pips} start={()=>go(1)}
+            designHasAction={hasAction} renderStart={()=><Btn onClick={()=>go(1)}><GuestCopy slot="start">Start →</GuestCopy></Btn>}
+            renderDesign={hasArt?(goNext)=><PublishedArtwork page={designedPage} photo={EVENT.products[0].image} welcome={step===0} onAction={goNext} transparent/>:null}/>
+        </GuestPreviewContext.Provider>
       </div>
       {panels}
     </div>
   );
 }
 
-createRoot(document.getElementById('root')).render(new URLSearchParams(window.location.search).get('staff') === '1' ? <StaffScreen/> : <App/>);
+// A colour-only preview using the actual customer screen components.
+// Never mount App here: it polls live stock and can submit real redemptions.
+export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,renderDesign,designHasAction,copy,onCopy,wallpaper,backgroundOverride,copyStyles,sections,sectionOrder,onSection,onGift,studioReview=false,detailFields=[],coreDetails={},productId,onProductChange}) {
+  const previewFonts=INITIAL_GIFTS[0].personalisation.fonts;
+  const toGift=p=>({...p,detailFields:(p.detailFields??[]).filter(f=>f.label.trim()),studioProduct:true,remaining:Math.min(p.daily,p.total),eventClosed:false,
+    blurb:[p.description,p.method].filter(Boolean).join(' · '),samplePlaceholder:'Alex',
+    personalisation:{preserveCase:true,fonts:previewFonts}});
+  const gifts=event.variants.filter(p=>p.name.trim()).map(toGift);
+  const gift=gifts.find(p=>p.id===productId)??gifts[0]??toGift({id:'unconfigured',name:'Event gift',total:0,colour:'#343B3A'});
+  const selectProduct=id=>{
+    if(id!==gift.id){
+      setPersonalisation('Alex');
+      setData(prev=>({...prev,customDetails:Object.fromEntries(detailFields.map(f=>[f.id,prev.customDetails?.[f.id]??'']))}));
+    }
+    onProductChange?.(id);
+  };
 
-// Set --app-height for accurate mobile viewport (excludes browser chrome)
-function setAppHeight() {
-  document.documentElement.style.setProperty('--app-height', window.innerHeight + 'px');
+  const [data,setData]=useState({name:'Alex Tan',company:'Sample Company',email:'alex@example.invalid',phone:'+6590000000'});
+  const [personalisation,setPersonalisation]=useState('Alex');
+  const [fontId,setFontId]=useState(gift.personalisation.fonts[0].id);
+  const {name:eventName,dateLabel}=eventVisuals(event);
+  const variables=guestVariables(theme);
+  const common={mobile,gift,data,fontId,personalisation};
+  const screens=[
+    <WelcomeScreen mobile={mobile} eventName={eventName} lineCopy="Personalise your event gift, then collect it at the booth." onStart={()=>onStep(1)}/>,
+    <DetailsScreen {...common} coreDetails={coreDetails} detailFields={detailFields} setData={setData} onNext={()=>onStep(2)} onBack={()=>onStep(0)}/>,
+    <GiftPickerScreen {...common} gifts={gifts} selected={gift.id} setSelected={selectProduct} showInventory inventoryError={gifts.length?'':'Add a product in Event setup to preview this page.'} onNext={()=>onStep(3)} onBack={()=>onStep(1)}/>,
+    <PersonaliseScreen {...common} setData={setData} detailFields={detailFields} studioReview={studioReview} setPersonalisation={setPersonalisation} setFontId={setFontId} onNext={()=>onStep(4)} onBack={()=>onStep(2)}/>,
+    <TicketScreen {...common} ticket="SAMPLE-EV-024" onCollect={()=>onStep(5)}/>,
+    <DoneScreen {...common} onRestart={()=>onStep(0)}/>,
+  ];
+  return <GuestPreviewContext.Provider value={{photo,dateLabel,customHeader:!!renderDesign,copy,onCopy,copyStyles,sections,sectionOrder,onSection,onGift}}>
+    <div className={'ts-guest-stage'+(mobile?'':' ts-guest-desktop')} style={{...variables,background:theme.frame}} onClickCapture={e=>{if(e.target.closest('a'))e.preventDefault()}}>
+      <div className="ts-guest-frame" style={{backgroundColor:backgroundOverride??theme.background,color:theme.text,...wallpaperStyle(wallpaper)}} data-preview-screen={step}>
+        <GuestLayout step={step} screen={screens[step]} start={()=>onStep(1)} designHasAction={designHasAction}
+          renderDesign={renderDesign} renderStart={()=><Btn onClick={()=>onStep(1)}><GuestCopy slot="start">Start →</GuestCopy></Btn>}
+          pips={step>=1&&step<=3?<div style={{paddingBottom:mobile?16:24,flexShrink:0}}><ProgressPips step={step} total={4}/></div>:<div style={{height:16,flexShrink:0}}/>}/>
+      </div>
+    </div>
+  </GuestPreviewContext.Provider>;
 }
-setAppHeight();
-window.addEventListener('resize', setAppHeight);
-window.addEventListener('orientationchange', () => setTimeout(setAppHeight, 100));
-
-// Layout is fully CSS-driven — no scale transform needed

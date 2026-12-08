@@ -22,9 +22,9 @@ test('welcome heading retains its original style without full stops', () => {
 
 test('Nuvei personalisation exposes only top text and a fixed logo below', () => {
   assert.doesNotMatch(source, /bottomPersonalisation|bottomName|DecorationBottom|label="Bottom engraving"|both areas/);
-  assert.match(source, /label="Top engraving"/);
+  assert.match(source, /label=\{gift\.inputLabel\|\|\(gift\.studioProduct\?'Personalisation text':'Top engraving'\)\}/);
   assert.match(source, /Pre-engraved Nuvei logo/);
-  assert.match(source, /<legend[^>]*>Engraving font<\/legend>/);
+  assert.match(source, /<legend[^>]*><GuestCopy slot="font-label">\{gift\.studioProduct\?'Text font':'Engraving font'\}<\/GuestCopy><\/legend>/);
 });
 
 test('customer reviews their engraving before an irreversible submission', () => {

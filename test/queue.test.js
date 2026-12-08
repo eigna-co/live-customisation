@@ -296,3 +296,49 @@ test('stalled sync recovery waits two minutes and preserves uncertain-create gua
   assert.equal((await call('staff-retry-sync', { orderId: ref.id }, 'allowed')).queued, true);
   assert.equal(db.rows.get(ref.path).mirrorCreateAttempted, true);
 });
+
+test('added guest questions flow to mapped Airtable columns; removed ones disappear only on new orders',async()=>{
+  const address={id:'department',label:'Department?',airtableColumn:'Department',required:true};
+  const optional={id:'shirt',label:'Shirt size',airtableColumn:'Shirt size',required:false};
+  const {db,call}=setup({configOverride:{...eventConfig,detailFields:[address,optional]}});
+  const submit={requestId:randomUUID(),redemption:details(),customDetails:{department:'  Retail  ',shirt:''}};
+  assert.equal((await call('create-redemption',submit)).httpStatus,201);
+  assert.equal((await call('create-redemption',submit)).httpStatus,200);
+  assert.equal((await call('create-redemption',{...submit,customDetails:{department:'Corporate'}})).code,'request-conflict');
+  assert.equal((await call('create-redemption',{...submit,requestId:randomUUID(),customDetails:{department:'Retail',status:'Ready'}})).code,'invalid-custom-details');
+  assert.equal((await call('create-redemption',{...submit,requestId:randomUUID(),customDetails:{department:''}})).code,'invalid-custom-details');
+  const captured=[];
+  const fetchImpl=async (_url,options)=>{
+    if(!options.method)return {ok:true,json:async()=>({records:[]})};
+    captured.push([options.method,JSON.parse(options.body).fields]);
+    return {ok:true,json:async()=>({id:'rec'+captured.length})};
+  };
+  const env={AIRTABLE_TOKEN:'sample-only',AIRTABLE_BASE:'fake-base',AIRTABLE_TABLE:'fake-table'};
+  const mirror=email=>syncOrder({db,orderRef:db.doc(`${paths.root}/orders/${digest(email)}`),fetchImpl,env});
+  await mirror('guest@example.test');
+  assert.equal(captured[0][1].Department,'Retail');
+  assert.equal(captured[0][1]['Shirt size'],undefined);
+
+  const removedHandler=createQueueHandler({getDb:()=>db,authFetch:async()=>{throw Error('No network');},now:()=>Date.parse('2026-10-20T02:00:00Z'),
+    eventConfig:{...eventConfig,detailFields:[optional]}});
+  const email='guest-after-removal@example.test';
+  const result=await removedHandler({httpMethod:'POST',clientAddress:'test-removed',
+    body:JSON.stringify({action:'create-redemption',reviewConfirmed:true,requestId:randomUUID(),redemption:details(email),customDetails:{shirt:'M'}})});
+  assert.equal(result.statusCode,201);
+  await mirror(email);
+  assert.equal(captured[1][1].Department,undefined);
+  assert.equal(captured[1][1]['Shirt size'],'M');
+  assert.equal(db.rows.get(`${paths.root}/orders/${digest('guest@example.test')}`).customDetails[0].value,'Retail');
+  await call('staff-update-status',{orderId:digest('guest@example.test'),version:0,status:'Decorating'},'allowed');
+  await mirror('guest@example.test');
+  assert.deepEqual(captured[2],['PATCH',{Status:'Engraving'}]);
+  assert.ok(captured.every(([method])=>['POST','PATCH'].includes(method)));
+});
+
+test('operational details cannot reuse a core Airtable field or share a column',()=>{
+  const {approvedDetailFields,publicDetailFields}=require('../firebase-functions/detail-fields');
+  const field={id:'dietary',label:'Dietary preference',airtableColumn:'Notes'};
+  assert.throws(()=>approvedDetailFields([{...field,airtableColumn:'Status'}]));
+  assert.throws(()=>approvedDetailFields([field,{...field,id:'extra',airtableColumn:'notes'}]));
+  assert.deepEqual(publicDetailFields([field]),[{id:'dietary',label:'Dietary preference',required:false}]);
+});

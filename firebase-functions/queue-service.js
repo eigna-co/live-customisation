@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const config = require('./event-config.json');
 const { _test: validation } = require('./redemption');
+const { approvedDetailFields,approvedCoreDetails,guestDetailValues } = require('./detail-fields');
 const { balanceSummary, balancePath } = require('./twilio-balance');
 
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -15,6 +16,15 @@ const nextStatus = { Queued: 'Decorating', Decorating: 'Ready', Ready: 'Collecte
 const receipt = order => ({ ticket: order.ticket, trackingToken: order.trackingToken, status: order.status });
 
 function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetch = fetch, now = Date.now, eventConfig = config }) {
+  const configuredProducts=new Map(eventConfig.products.map(p=>[p.name.trim().toLowerCase(),p]));
+  const coreDetails=approvedCoreDetails(eventConfig.coreDetails);
+  const configuredDetailFields=approvedDetailFields(eventConfig.detailFields);
+  const byGift=new Map(eventConfig.products.map(p=>{
+    const fields=[...configuredDetailFields,...approvedDetailFields(p.detailFields)];
+    if(new Set(fields.map(f=>f.id)).size!==fields.length||new Set(fields.map(f=>f.airtableColumn.toLowerCase())).size!==fields.length)
+      throw Error('A gift field duplicates an event field.');
+    return [p.id,fields];
+  }));
   function eventDay(at) {
     const schedule = eventConfig.schedule;
     if (!Number.isInteger(schedule?.year)) fail(503, 'The event year has not been configured.', 'event-unconfigured');
@@ -55,10 +65,13 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     if (request.reviewConfirmed !== true) fail(422, 'Please review and confirm your engraving details.', 'review-required');
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(request.requestId || '')) fail(422, 'Invalid request reference.');
     if (Object.hasOwn(request.redemption || {}, 'decorationBottom')) fail(422, 'Only the top area can be personalised. The bottom has a pre-engraved Nuvei logo.');
-    const details = validation.validateRedemption(request.redemption);
+    const details = validation.validateRedemption(request.redemption,configuredProducts,{requireCompany:!coreDetails.company?.hidden});
     if (!details) fail(422, 'Invalid redemption details.');
-    const product = eventConfig.products.find(product => product.name.toLowerCase() === details.gift);
-    const fingerprint = digest(JSON.stringify(details));
+    const product=configuredProducts.get(details.gift);
+    const customDetails=guestDetailValues(byGift.get(product.id),request.customDetails);
+    if(!customDetails)fail(422,'Check your additional guest details.','invalid-custom-details');
+    const coreAirtableValues=eventConfig.airtableTarget?Object.entries(coreDetails).flatMap(([key,f])=>f.airtableColumn&&details[key]?[{column:f.airtableColumn,value:details[key]}]:[]):[];
+    const fingerprint = digest(JSON.stringify(customDetails.length?{...details,customDetails}:details));
     const db = getDb();
     const at = now();
     const window = orderWindow(at);
@@ -86,7 +99,7 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       const inventory = inventoryData(stock, plan.total);
       const daily = inventoryData(dailyStock, plan.daily);
       if (inventory.reserved >= Math.min(inventory.capacity, plan.total) || daily.reserved >= Math.min(daily.capacity, plan.daily)) fail(409, 'Today’s allocation is sold out.', 'sold-out');
-      const order = { ...details, eventDay: day, ...(window.isTest ? { isTest: true, trialId: window.trialId } : {}), reviewConfirmedAt: at, productId: product.id, ticket, trackingToken, status: 'Queued', createdAt: at, updatedAt: at, version: 0, mirrorState: 'Pending' };
+      const order = { ...details, ...(eventConfig.airtableTarget?{airtableTarget:eventConfig.airtableTarget,airtableGiftValue:product.airtableGiftValue||details.gift}:{}), ...(customDetails.length?{customDetails}:{}), ...(coreAirtableValues.length?{coreAirtableValues}:{}), eventDay: day, ...(window.isTest ? { isTest: true, trialId: window.trialId } : {}), reviewConfirmedAt: at, productId: product.id, ticket, trackingToken, status: 'Queued', createdAt: at, updatedAt: at, version: 0, mirrorState: 'Pending' };
       tx.create(orderRef, order);
       tx.create(requestRef, { orderId, fingerprint });
       tx.create(db.doc(`${paths.root}/tracking/${digest(trackingToken)}`), { orderId });
