@@ -548,7 +548,7 @@ function WelcomeScreen({ onStart, eventName, venue, lineCopy, mobile }) {
           fontFamily: 'var(--display)', fontSize: 56, fontWeight: 800,
           lineHeight: 0.92, letterSpacing: -2.5, color: 'var(--fg)', textTransform: 'uppercase', margin: 0, outline: 'none',
         }}>
-          <GuestCopy slot="heading" fallback="Live custom Booth"><>Live<br/>
+          <GuestCopy slot="heading" fallback={"Live\ncustom\nBooth"}><>Live<br/>
           <span style={{ color: 'var(--accent-text)', fontStyle: 'italic', fontWeight: 500 }}>custom</span><br/>
           Booth</></GuestCopy>
         </h1>
@@ -628,6 +628,7 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
   const out = gift.remaining === 0;
   const unknown = !Number.isSafeInteger(gift.remaining);
   const card=<button
+      onDoubleClick={view?.onGift?()=>view.onGift(gift.id):undefined}
       onClick={() => !out && !unknown && onSelect(gift.id)}
       disabled={out || unknown}
       aria-pressed={selected}
@@ -666,7 +667,7 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
         </div>
       </div>
     </button>;
-  return view?.onGift?<div>{card}<button className="ts-part-edit ts-edit-gift" type="button" onClick={()=>view.onGift(gift.id)}>Edit {gift.name}</button></div>:card;
+  return card;
 }
 
 function GiftPickerScreen({ gifts, selected, setSelected, onNext, onBack, showInventory, mobile, inventoryError, onRefresh }) {
@@ -1287,7 +1288,7 @@ export default function App() {
 
 // A colour-only preview using the actual customer screen components.
 // Never mount App here: it polls live stock and can submit real redemptions.
-export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,renderDesign,designHasAction,copy,onCopy,wallpaper,backgroundOverride,copyStyles,sections,sectionOrder,onSection,onGift,studioReview=false,detailFields=[],coreDetails={},productId,onProductChange}) {
+export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,renderDesign,designHasAction,copy,onCopy,selectedCopy,selectedSection,onCopyBox,wallpaper,backgroundOverride,copyStyles,sections,sectionOrder,onSection,onGift,studioReview=false,detailFields=[],coreDetails={},productId,onProductChange}) {
   const previewFonts=INITIAL_GIFTS[0].personalisation.fonts;
   const toGift=p=>({...p,detailFields:(p.detailFields??[]).filter(f=>f.label.trim()),studioProduct:true,remaining:Math.min(p.daily,p.total),eventClosed:false,
     blurb:[p.description,p.method].filter(Boolean).join(' · '),samplePlaceholder:'Alex',
@@ -1316,7 +1317,7 @@ export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,rend
     <TicketScreen {...common} ticket="SAMPLE-EV-024" onCollect={()=>onStep(5)}/>,
     <DoneScreen {...common} onRestart={()=>onStep(0)}/>,
   ];
-  return <GuestPreviewContext.Provider value={{photo,dateLabel,customHeader:!!renderDesign,copy,onCopy,copyStyles,sections,sectionOrder,onSection,onGift}}>
+  return <GuestPreviewContext.Provider value={{photo,dateLabel,customHeader:!!renderDesign,copy,onCopy,selectedCopy,selectedSection,onCopyBox,copyStyles,sections,sectionOrder,onSection,onGift}}>
     <div className={'ts-guest-stage'+(mobile?'':' ts-guest-desktop')} style={{...variables,background:theme.frame}} onClickCapture={e=>{if(e.target.closest('a'))e.preventDefault()}}>
       <div className="ts-guest-frame" style={{backgroundColor:backgroundOverride??theme.background,color:theme.text,...wallpaperStyle(wallpaper)}} data-preview-screen={step}>
         <GuestLayout step={step} screen={screens[step]} start={()=>onStep(1)} designHasAction={designHasAction}

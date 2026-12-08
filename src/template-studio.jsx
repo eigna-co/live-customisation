@@ -403,7 +403,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     if(typing&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
     return limit;
   };
-  const selectPart=(id,label,optional)=>{finishInline();select(null);setNative(null);setPart({id,label,optional});focusProperties();};
+  const selectPart=(id,label,optional)=>{finishInline();select(null);setNative(null);setPart({id,label,optional});};
   const copyStyle=native?cleanCopyStyle(page.copyStyles?.[native.slot]):null;
   const updateCopyStyle=fields=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[native.slot]:cleanCopyStyle({...copyStyle,...fields})}}));
   const partStyle=part?cleanSection(page.sections?.[part.id]):null;
@@ -557,13 +557,14 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
           copy={visiblePage?.copy} copyStyles={visiblePage?.copyStyles} wallpaper={visibleWallpaper} backgroundOverride={pageColour(draft.guestTheme,visiblePage)}
           coreDetails={draft.coreDetails} detailFields={fields.filter(f=>f.label.trim())} sections={visiblePage?.sections} sectionOrder={visiblePage?.sectionOrder} studioReview={!website&&page.id==='personalise'&&review}
           onSection={!website&&!preview?selectPart:undefined} onGift={!website&&!preview&&page.id==='gift'?editGiftFromPage:undefined}
-          onCopy={!website&&!preview?editSlot:undefined}
+          selectedSection={part?.id} selectedCopy={native?.slot} onCopy={!website&&!preview?editSlot:undefined}
+          onCopyBox={(slot,changes,gesture)=>grouped(gesture,()=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[slot]:cleanCopyStyle({...p.copyStyles?.[slot],...changes})}})))}
           renderDesign={website
             ? guestPage&&(guestPage.useDesign||safeSiteStep>=siteSteps.length)?(onAction)=><PublishedArtwork page={guestPage} photo={productImage} welcome={safeSiteStep===0} onAction={onAction} transparent/>:null
             : page.useDesign||!canEditOriginal?(onAction)=><PublishedArtwork page={page} photo={productImage} welcome={page.id==='welcome'} onAction={onAction}
               renderEditor={preview?undefined:editArt} transparent/>:null}
           designHasAction={(website?guestPage:page)?.layers.some(l=>l.id==='button-copy'&&l.kind==='text'&&l.text.trim())}/>
-        {!website&&<p className="ts-hint">{preview?'Previewing this page without editor controls.':'Click text to edit. Use a section’s Edit button for its backdrop and layout. Drag layer edges to move, corners to resize.'}</p>}
+        {!website&&<p className="ts-hint">{preview?'Previewing this page without editor controls.':'Click to select. Click selected text to type, or drag its border to move it. Click a section background for layout settings.'}</p>}
         {website&&<p className="ts-hint">Your draft designs and the existing site controls. No orders, stock changes or messages.</p>}
       </section>
       <aside ref={inspector} className="ts-pane ts-properties">

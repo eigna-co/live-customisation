@@ -88,7 +88,7 @@ function cleanSection(s={}){
 }
 const validSlot=k=>typeof k==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(k)&&!['constructor','prototype'].includes(k);
 function cleanCopyStyle(s={}){
-  return {color:colour(s.color,null),fontSize:integer(s.fontSize,null,8,90),
+  return {...(Number.isFinite(s.width)?{width:integer(s.width,120,16,1200)}:{}),color:colour(s.color,null),fontSize:integer(s.fontSize,null,8,90),
     x:integer(s.x,0,-120,120),y:integer(s.y,0,-120,120),
     align:['left','center','right'].includes(s.align)?s.align:null};
 }
