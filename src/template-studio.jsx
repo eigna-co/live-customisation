@@ -1,4 +1,4 @@
-import Colour from './studio-colour';
+import Colour,{EditHistory} from './studio-colour';
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {seed,otherPages} from './template-pages';
 import {GuestSitePreview} from './app';
@@ -118,10 +118,12 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const navigate=i=>website?setSiteStep(i):goTo(draft.pages[i].id);
   const openWebsite=()=>{finishInline();setSiteStep(Math.max(0,guestPages.findIndex(p=>p.id===page.id)));setWebsite(true);setPreview(false);};
   const set=(value)=>{draftRef.current=value;setDraft(value);setSaveState('saving');};
-  const remember=prev=>{setPast(h=>[...h.slice(-39),prev]);setFuture([])};
-  const edit=fn=>{const prev=draftRef.current;const next=fn(prev);if(next!==prev){remember(prev);set(next)}};
-  const undo=()=>{if(!past.length)return;const previous=draftRef.current;setFuture(f=>[previous,...f]);set(past.at(-1));setPast(p=>p.slice(0,-1))};
-  const redo=()=>{if(!future.length)return;const previous=draftRef.current;setPast(p=>[...p,previous]);set(future[0]);setFuture(f=>f.slice(1))};
+  const editingGroup=useRef(null),lastGroup=useRef(null);
+  const grouped=(group,fn)=>{editingGroup.current=group;try{return fn()}finally{editingGroup.current=null}};
+  const remember=prev=>{lastGroup.current=null;setPast(h=>[...h.slice(-39),prev]);setFuture([])};
+  const edit=fn=>{const prev=draftRef.current;const next=fn(prev);if(next!==prev){const group=editingGroup.current;if(!group||lastGroup.current!==group)remember(prev);lastGroup.current=group;set(next)}};
+  const undo=()=>{if(!past.length)return;lastGroup.current=null;const previous=draftRef.current;setFuture(f=>[previous,...f]);set(past.at(-1));setPast(p=>p.slice(0,-1))};
+  const redo=()=>{if(!future.length)return;lastGroup.current=null;const previous=draftRef.current;setPast(p=>[...p,previous]);set(future[0]);setFuture(f=>f.slice(1))};
   const activePage=d=>d.pages[pageIndex(d,pageId)];
   const changePage=fn=>edit(d=>replacePage(d,activePage(d).id,fn));
   const editDesign=fn=>changePage(p=>{const next=fn(p);return next===p?p:{...next,useDesign:true}});
@@ -345,11 +347,14 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     if(p.moved)remember(p.base);
   }
   function shortcut(e){
+    const key=e.key.toLowerCase();
+    if(!preview&&!website&&(e.ctrlKey||e.metaKey)&&(key==='z'||key==='y')&&(!e.target.closest('input,textarea,[contenteditable]')||e.target.closest('.ts-palette'))){
+      e.preventDefault();(key==='y'||e.shiftKey)?redo():undo();return;
+    }
     if(e.target.closest('input,textarea,select,button,[contenteditable]'))return;
     if(e.key==='PageUp'&&shownIndex>0){e.preventDefault();navigate(shownIndex-1);return}
     if(e.key==='PageDown'&&shownIndex<shownCount-1){e.preventDefault();navigate(shownIndex+1);return}
     if(preview||website)return;
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
     if(!active)return;
     if(e.key==='Enter'){e.preventDefault();startInline(active);return}
     const d=e.shiftKey?10:1;
@@ -395,7 +400,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     text=text.slice(0,limit);
     const selection={slot,text,core:core||null,detail:detail?.id,giftField:giftField?.id,giftId:giftField?draftProduct.id:null,airtableColumn:saved?.airtableColumn??'',required:!!saved?.required,hidden:!!saved?.hidden};
     setNative(current=>typing&&current?.slot===slot?{...current,text}:selection);
-    if(typing&&(!(core||detail||giftField)||text.trim()))saveSlot(selection,false);
+    if(typing&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
     return limit;
   };
   const selectPart=(id,label,optional)=>{finishInline();select(null);setNative(null);setPart({id,label,optional});focusProperties();};
@@ -435,7 +440,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
       {guides.sx&&<span className="ts-guide ts-guide-x"/>}{guides.sy&&<span className="ts-guide ts-guide-y"/>}
     </div>;
   const choosePicture=()=>{replace.current={pageId:page.id};file.current.click();};
-  return <div className={'ts'+(preview||website?' ts-preview-mode':'')} onKeyDown={shortcut}><style>{studioStyles}</style>
+  return <EditHistory.Provider value={{run:grouped,undo,redo,canUndo:!!past.length,canRedo:!!future.length}}><div className={'ts'+(preview||website?' ts-preview-mode':'')} onKeyDown={shortcut}><style>{studioStyles}</style>
     <header className="ts-header"><div>{onBack&&<button onClick={onBack}>Back to queue</button>}<span className="ts-label">LIVE PERSONALISATION</span><h1>Event Studio</h1><p>Edit your pages, then check how they look to guests.</p></div>
       <div className="ts-actions"><button onClick={()=>json.current.click()}>Import</button><button className="ts-primary" onClick={()=>download(draft)}>Export template</button></div>
     </header>
@@ -631,5 +636,5 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
         </>:<p>{preview?'Return to editing to change the design.':'Click page text, or choose an item in Layers.'}</p>}
       </aside>
     </div>
-  </div>;
+  </div></EditHistory.Provider>;
 }

@@ -21,7 +21,7 @@ export function GuestText({slot,children,fallback,values={}}){
 function EditableCopy({slot,style,value,source,onCopy}){
   const [editing,setEditing]=React.useState(false);
   const node=React.useRef(null);
-  const initial=React.useRef('');
+  const initial=React.useRef(''),session=React.useRef(null);
   React.useLayoutEffect(()=>{
     if(!editing)return;
     const el=node.current;
@@ -32,7 +32,7 @@ function EditableCopy({slot,style,value,source,onCopy}){
   },[editing]);
   const begin=e=>{
     e.preventDefault();e.stopPropagation();
-    initial.current=source;
+    initial.current=source;session.current={};
     onCopy(slot,source);
     setEditing(true);
   };
@@ -43,7 +43,7 @@ function EditableCopy({slot,style,value,source,onCopy}){
     onClick={e=>{e.preventDefault();e.stopPropagation()}}
     onInput={e=>{
       const el=e.currentTarget;
-      const limit=onCopy(slot,el.innerText,true);
+      const limit=onCopy(slot,el.innerText,session.current);
       if(el.innerText.length>limit){
         el.textContent=el.innerText.slice(0,limit);
         const selection=window.getSelection();selection.selectAllChildren(el);selection.collapseToEnd();
