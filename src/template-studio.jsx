@@ -1,4 +1,5 @@
 import eventConfig from '../firebase-functions/event-config.json';
+import {balancedImageBounds} from './image-bounds';
 import IconButton from './studio-icon-button';
 import Colour,{EditHistory} from './studio-colour';
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
@@ -27,7 +28,7 @@ function download(value) {
   const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='event-template.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function readImage(file) {
+function readImage(file,centre=false) {
   return new Promise((resolve,reject)=>{
     if(!file || !['image/png','image/jpeg','image/webp'].includes(file.type) || file.size>12*1024*1024) return reject(Error('Choose a PNG, JPEG or WebP image up to 12 MB.'));
     const url=URL.createObjectURL(file), image=new Image();
@@ -36,6 +37,15 @@ function readImage(file) {
         const c=document.createElement('canvas'), ratio=Math.min(1,1000/Math.max(image.naturalWidth,image.naturalHeight));
         c.width=Math.max(1,Math.round(image.naturalWidth*ratio)); c.height=Math.max(1,Math.round(image.naturalHeight*ratio));
         c.getContext('2d').drawImage(image,0,0,c.width,c.height);
+        if(centre){
+          const ctx=c.getContext('2d');
+          const pixels=ctx.getImageData(0,0,c.width,c.height);
+          const bounds=balancedImageBounds(pixels.data,c.width,c.height);
+          if(bounds.width!==c.width||bounds.height!==c.height){
+            c.width=bounds.width;c.height=bounds.height;
+            ctx.putImageData(pixels,-bounds.x,-bounds.y);
+          }
+        }
         const src=c.toDataURL('image/webp',.86);
         if(src.length>=1300000) throw Error('This image is too large. Try a smaller export.');
         resolve({src, w:c.width, h:c.height});
@@ -250,7 +260,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     e.target.value='';
     if(!candidate)return;
     try{
-      const {src}=await readImage(candidate);
+      const {src}=await readImage(candidate,true);
       const current=draftRef.current;
       const existing=current.event.variants.find(p=>p.id===id);
       if(!existing)throw Error('This product no longer exists.');
@@ -376,7 +386,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     e.target.value=''; replace.current=null;
     if(!selectedFile)return;
     try{
-      const {src,w,h}=await readImage(selectedFile);
+      const {src,w,h}=await readImage(selectedFile,true);
       const doc=draftRef.current, page=doc.pages.find(p=>p.id===(target?.pageId??pageId));
       if(!page)return;
       const previous=target?.layerId?page.layers.find(l=>l.id===target.layerId)?.src?.length??0:0;

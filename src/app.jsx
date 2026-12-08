@@ -1,4 +1,5 @@
 import React, { useContext, useState, useEffect, useId, useRef } from 'react';
+import {thumbnailCentre} from './image-bounds';
 import {giftFonts} from '../firebase-functions/gift-fonts';
 import {GuestPreviewContext,GuestText as GuestCopy,GuestSection,GuestSections,useGuestCopy} from './guest-sections';
 import {EngravingPhoto} from './engraving-placement';
@@ -412,6 +413,37 @@ function ConsentRow() {
 // Gift illustrations
 // ─────────────────────────────────────────────────────────────
 
+function GiftThumbnail({src,alt,fit='contain'}){
+  const ref=useRef(null);
+  useEffect(()=>{
+    const img=ref.current;
+    let centre=.5;
+    const position=()=>{
+      if(!img.naturalWidth||fit!=='contain')return;
+      const scale=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
+      const width=img.naturalWidth*scale,space=img.clientWidth-width;
+      if(space>0)img.style.objectPosition=Math.max(0,Math.min(100,50+100*(.5-centre)*width/space))+'% 50%';
+      else img.style.objectPosition='center';
+    };
+    const measure=()=>{
+      if(!img.naturalWidth)return;
+      try{
+        const c=document.createElement('canvas'),scale=160/Math.max(img.naturalWidth,img.naturalHeight);
+        c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));
+        const ctx=c.getContext('2d');ctx.drawImage(img,0,0,c.width,c.height);
+        centre=thumbnailCentre(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height);
+      }catch{centre=.5;}
+      position();
+    };
+    img.style.objectPosition='center';
+    img.addEventListener('load',measure);
+    if(img.complete)measure();
+    const observer=new ResizeObserver(position);observer.observe(img);
+    return ()=>{observer.disconnect();img.removeEventListener('load',measure);};
+  },[src,fit]);
+  return <img ref={ref} alt={alt} src={src} style={{display:'block',width:'100%',height:'100%',objectFit:fit}}/>;
+}
+
 function GiftIllustration({ type, name = '', compact = false, stickerImg = null, font, product }) {
   const guestPreview = useContext(GuestPreviewContext);
   const engravingText = useRef(null);
@@ -434,7 +466,7 @@ function GiftIllustration({ type, name = '', compact = false, stickerImg = null,
   }
   if(product?.studioProduct||(product&&type!=='adaptor'&&!product.stickers)){
     return <div style={{position:'relative',width:'100%',height:'100%',minHeight:90,display:'grid',placeItems:'center',background:product.photoBackdrop??'transparent',overflow:'hidden'}}>
-      {(product.photo||product.image)?<img alt={product.name} src={product.photo||product.image} style={{width:'100%',height:'100%',objectFit:product.imageFit??'contain'}}/>:
+      {(product.photo||product.image)?<GiftThumbnail alt={product.name} src={product.photo||product.image} fit={product.imageFit}/>:
         <svg viewBox="0 0 64 64" width="44" height="44" role="img" aria-label="No product photo yet" fill="none" stroke={product.colour} strokeWidth="2.5" strokeLinejoin="round">
           <path d="M9 23h46v12H9zM13 35h38v20H13zM32 23v32M32 23C10 23 13 7 22 11c6 2 10 12 10 12Zm0 0c22 0 19-16 10-12-6 2-10 12-10 12Z"/>
         </svg>}
@@ -697,7 +729,7 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'stretch', overflow: 'hidden', borderRadius: 16 }}>
-        <div style={{ width: 120, height: 100, flexShrink: 0, background: gift.id === 'card' ? '#fff' : 'var(--surface-2)', padding: gift.id === 'card' ? 14 : 0, boxSizing: 'border-box' }}>
+        <div style={{ width: 120, height: 100, alignSelf: 'center', flexShrink: 0, background: gift.id === 'card' ? '#fff' : 'var(--surface-2)', padding: gift.id === 'card' ? 14 : 0, boxSizing: 'border-box' }}>
           <GiftIllustration type={gift.id} product={gift} />
         </div>
         <div style={{ flex: 1, padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
