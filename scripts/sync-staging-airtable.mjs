@@ -13,7 +13,7 @@ if(apply){
   try{await readFile(outPath);throw Error('The output file already exists. Choose a new file.');}
   catch(error){if(error.code!=='ENOENT')throw error;}
 }
-const result=await setup.setupAirtableTemplate({draft,config,baseId:process.env.STAGING_AIRTABLE_BASE,tableId:process.env.STAGING_AIRTABLE_TABLE,
+const result=await setup.setupAirtableTemplate({draft:{...draft,detailFields:config.detailFields??[],coreDetails:config.coreDetails??{}},config,baseId:process.env.STAGING_AIRTABLE_BASE,tableId:process.env.STAGING_AIRTABLE_TABLE,
   token:process.env.STAGING_AIRTABLE_TOKEN,apply});
 console.log(JSON.stringify({columns:result.plan.map(f=>({question:f.label,column:f.airtableColumn,action:f.action})),gift:result.gift,applied:apply},null,2));
 if(apply){

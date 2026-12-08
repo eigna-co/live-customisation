@@ -35,7 +35,7 @@ function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){
   const box=React.useRef(null),drag=React.useRef(null);
   const begin=e=>{
     e.preventDefault();e.stopPropagation();
-    if(fixedContactSlot(slot)){onCopy(slot,source);return}
+    if(!onBox||fixedContactSlot(slot)){onCopy(slot,source);return}
     if(!selected){onCopy(slot,source);if(e.key!=='Enter')return}
     initial.current=source;session.current={};
     setEditing(true);
@@ -62,7 +62,7 @@ function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){
       onLostPointerCapture={()=>{drag.current=null}} onClick={e=>{e.preventDefault();e.stopPropagation()}}/>;
   };
   return <span ref={box} className={'ts-copy-box'+(selected?' is-selected':'')} style={style} data-site-copy={slot}>
-    {!editing?<span key="display" className="ts-copy-display" title={fixedContactSlot(slot)?'Style contact field':selected?'Click to type':'Select text box'}
+    {!editing?<span key="display" className="ts-copy-display" title={!onBox||fixedContactSlot(slot)?'Style text':selected?'Click to type':'Select text box'}
       onClick={begin} onKeyDown={e=>{if(e.key==='Enter'||e.key===' ')begin(e)}} tabIndex={0}>{value||'Edit text'}</span>:
     <span key="editor" ref={node} className="ts-copy-input" contentEditable="plaintext-only"
     role="textbox" aria-label={'Edit '+slot} aria-multiline="true" suppressContentEditableWarning
@@ -77,7 +77,7 @@ function EditableCopy({slot,style,value,source,onCopy,selected,onBox}){
     }}
     onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'||(e.key==='Enter'&&(e.ctrlKey||e.metaKey))){e.preventDefault();e.currentTarget.blur()}}}
     onBlur={()=>setEditing(false)}/>}
-    {selected&&!editing&&['edge-top','edge-bottom','edge-left','edge-right','top-left','top-right','bottom-left','bottom-right'].map(frame)}
+    {onBox&&selected&&!editing&&['edge-top','edge-bottom','edge-left','edge-right','top-left','top-right','bottom-left','bottom-right'].map(frame)}
     </span>;
 }
 

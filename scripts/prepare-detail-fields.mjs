@@ -8,6 +8,6 @@ if(!draftPath||!eventPath||!output||[draftPath,eventPath,'firebase-functions/eve
 const staged=JSON.parse(await readFile(eventPath,'utf8'));
 const draft=JSON.parse(await readFile(draftPath,'utf8'));
 if(draft.version!==2||!Array.isArray(draft.pages)||!Array.isArray(staged.products))throw Error('Use an exported Event Studio template and an event configuration.');
-const reviewed=detailModel.approvedDetailFields(draft.detailFields);
+const reviewed=detailModel.approvedDetailFields(staged.detailFields);
 await writeFile(output,JSON.stringify({...staged,detailFields:reviewed},null,2)+'\n',{flag:'wx'});
 console.log('Wrote a reviewed staging-config candidate. Check columns and deploy only to approved staging. No Airtable changes made.');

@@ -1,9 +1,10 @@
+import eventConfig from '../firebase-functions/event-config.json';
 import IconButton from './studio-icon-button';
 import Colour,{EditHistory} from './studio-colour';
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {seed,otherPages} from './template-pages';
 import {GuestSitePreview} from './app';
-import {fixedContactSlot,MAX_DETAIL_FIELDS,generatedColumn,CORE_COLUMNS,draftCoreDetails} from '../firebase-functions/detail-fields';
+import {fixedContactSlot,generatedColumn,CORE_COLUMNS,draftCoreDetails} from '../firebase-functions/detail-fields';
 import {DEFAULT_POSITION} from '../firebase-functions/engraving-placement';
 import StudioGiftsTable from './studio-gifts-table';
 import {Artwork,PublishedArtwork,textStyle} from './guest-artwork';
@@ -17,7 +18,11 @@ const fontNames={sans:'Arial',rounded:'Verdana',serif:'Georgia',mono:'Monospace'
 const paletteLabels={background:'Page background',panel:'Card background',surface:'Secondary surface',text:'Text',muted:'Secondary text',accent:'Accent / buttons',buttonText:'Button text',frame:'Desktop backdrop'};
 const uid=()=>globalThis.crypto?.randomUUID?.() ?? 'layer-'+Date.now()+'-'+Math.random().toString(36).slice(2);
 const common=(id,fields)=>cleanLayer(fields,id);
-const initial=()=>{ try { const raw=localStorage.getItem(key); if(raw) return cleanDraft(JSON.parse(raw),otherPages); } catch {} return seed(); };
+const loadExisting=()=>{ try { const raw=localStorage.getItem(key); if(raw) return cleanDraft(JSON.parse(raw),otherPages); } catch {} return seed(); };
+function initial(){
+  const base=loadExisting();
+  return {...base,detailFields:eventConfig.detailFields??[],coreDetails:draftCoreDetails(eventConfig.coreDetails)};
+}
 function download(value) {
   const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download='event-template.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -105,6 +110,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
   const [guides,setGuides]=useState({}), [scale,setScale]=useState(1), [fit,setFit]=useState(null);
   const wrap=useRef(null), stage=useRef(null), pointer=useRef(null), file=useRef(null), json=useRef(null), replace=useRef(null);
   const index=pageIndex(draft,pageId), page=draft.pages[index];
+  const detailsOnly=page.id==='details';
   const active=page.layers.find(l=>l.id===selected);
   const draftProduct=draft.event.variants.find(p=>p.id===productId&&p.name.trim())??draft.event.variants.find(p=>p.name.trim());
   const productImage=draftProduct?.photo===PHOTO?photo:draftProduct?.photo??'';
@@ -140,7 +146,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     if(!cancel&&value.text!==value.original)change(value.id,{text:value.text},value.pageId);
   };
   const change=(id,fields,which=page.id)=>edit(d=>replacePage(d,which,p=>p.layers.some(l=>l.id===id)?({...p,useDesign:true,layers:p.layers.map(l=>l.id===id?cleanLayer({...l,...fields},id):l)}):p));
-  const goTo=id=>{closePanel();finishInline();setNative(null);setPart(null);setReview(false);setPageId(id);select(null);setGuides({});};
+  const goTo=id=>{closePanel();finishInline();setNative(null);setPart(null);setReview(false);setPageId(id);if(id==='details')setWallScope('page');select(null);setGuides({});};
   function addPage(copy=false){
     if(draftRef.current.pages.length>=MAX_PAGES)return;
     const id=uid();
@@ -228,11 +234,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     eventChange({variants});
   };
   const fields=draft.detailFields;
-  const editFields=fn=>edit(d=>({...d,detailFields:fn(d.detailFields)}));
-  const addField=()=>{if(draftRef.current.detailFields.length<MAX_DETAIL_FIELDS)
-    editFields(items=>[...items,{id:'field-'+uid().toLowerCase().slice(0,50),label:'New detail',airtableColumn:'',required:false}]);};
-  const updateField=(id,patch)=>editFields(items=>items.map(v=>v.id===id?{...v,...patch}:v));
-  const removeField=id=>{editFields(items=>items.filter(v=>v.id!==id));setMessage('Detail removed from the draft. It won’t be sent on new orders after setup.');};
+
   const removeGift=id=>{
     const current=draftRef.current.event.variants;
     if(!current.some(v=>v.id===id))return;
@@ -292,6 +294,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     else action();
   }
   function add(kind,props={},duplicate=false,which=page.id) {
+    if(which==='details')return;
     setNative(null);
     const target=draftRef.current.pages.find(p=>p.id===which);
     if(!target)return;
@@ -389,7 +392,24 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     if(!chosen)return;
     try {
       if(chosen.size>MAX_TEMPLATE_BYTES)throw Error('This template is too large to import.');
-      const next=cleanDraft(JSON.parse(await chosen.text()),otherPages);edit(()=>next);goTo(next.pages[0].id);setMessage('Template loaded.');setPreview(false);setWebsite(false);
+      const next=cleanDraft(JSON.parse(await chosen.text()),otherPages);edit(current=>{
+        const fixed=current.pages.find(p=>p.id==='details');
+        const visual=next.pages.find(p=>p.id==='details');
+        const pages=next.pages.filter(p=>p.id!=='details');
+        if(fixed){
+          const styles={...fixed.copyStyles};
+          for(const [slot,style] of Object.entries(visual?.copyStyles??{})){
+            styles[slot]={...styles[slot],font:style.font,fontSize:style.fontSize,color:style.color,align:style.align};
+          }
+          const sections={...fixed.sections};
+          for(const [id,section] of Object.entries(visual?.sections??{})){
+            sections[id]={...sections[id],background:section.background,text:section.text,wallpaper:section.wallpaper};
+          }
+          pages.splice(Math.min(current.pages.indexOf(fixed),pages.length),0,{...fixed,copyStyles:styles,sections,
+            ...(visual?{wallpaper:visual.wallpaper,background:visual.background,backgroundOverride:visual.backgroundOverride}:{})});
+        }
+        return {...next,pages,coreDetails:current.coreDetails,detailFields:current.detailFields};
+      });goTo(draftRef.current.pages[0].id);setMessage('Template loaded.');setPreview(false);setWebsite(false);
     }catch(err){setMessage(err instanceof SyntaxError?'This is not a valid template file.':err.message)}
   }
   const issues=eventIssues(draft.event);
@@ -406,7 +426,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
     text=text.slice(0,limit);
     const selection={slot,text,core:core||null,detail:detail?.id,giftField:giftField?.id,giftId:giftField?draftProduct.id:null,airtableColumn:saved?.airtableColumn??'',required:!!saved?.required,hidden:!!saved?.hidden};
     setNative(current=>typing&&current?.slot===slot?{...current,text}:selection);
-    if(typing&&!fixedContactSlot(slot)&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
+    if(typing&&!detailsOnly&&!fixedContactSlot(slot)&&(!(core||detail||giftField)||text.trim()))grouped(typing,()=>saveSlot(selection,false));
     return limit;
   };
   const selectPart=(id,label,optional)=>{closePanel();finishInline();select(null);setNative(null);setPart({id,label,optional});};
@@ -452,9 +472,9 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
       <small role="status">{dirty?'Unsaved changes':'Saved locally'}</small></div>
 
       {!website&&<><div className="ts-icon-group"><IconButton label="Undo" onClick={undo} disabled={!past.length}/><IconButton label="Redo" onClick={redo} disabled={!future.length}/></div>
-      <div className="ts-icon-group"><IconButton label="Add text" onClick={()=>{closePanel();add('text')}}/><IconButton label="Add image" onClick={()=>{closePanel();choosePicture()}}/></div>
+      <div className="ts-icon-group"><IconButton disabled={detailsOnly} label="Add text" onClick={()=>{closePanel();add('text')}}/><IconButton disabled={detailsOnly} label="Add image" onClick={()=>{closePanel();choosePicture()}}/></div>
       <select aria-label="Settings" value={panel||''} onChange={e=>setPanel(e.target.value||null)}><option value="">Settings</option>
-        {['Page settings','Appearance','Layers','Guest questions','Gifts','Event setup','Airtable setup','Template files'].map(v=><option key={v}>{v}</option>)}</select></>}
+        {['Page settings','Appearance','Layers','Gifts','Event setup','Airtable setup','Template files'].filter(v=>!detailsOnly||!['Page settings','Layers'].includes(v)).map(v=><option key={v}>{v}</option>)}</select></>}
       {!website&&<button type="button" className="ts-primary" disabled={!dirty} onClick={saveDraft}>Save</button>}
       <button className="ts-primary" onClick={()=>{if(website){const id=guestPages[safeSiteStep]?.id;if(id)goTo(id);setWebsite(false);setPreview(false)}else openWebsite()}}>{website?'Back to editing':'Guest preview'}</button>
     </header>
@@ -521,21 +541,6 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
 </>}
       {panel==='Gifts'&&<StudioGiftsTable products={draft.event.variants}
       onAdd={addGift} onChange={updateGift} onRemove={removeGift} onMove={moveGift} request={giftEdit} onUpload={chooseGiftPhoto} onPreview={previewGifts} onPreviewGift={id=>leaving(()=>{setProductId(id);setSiteStep(3);setWebsite(true);setPreview(false)})} photo={photo}/>}
-      {panel==='Guest questions'&&<section className="ts-gift-manager" aria-label="Additional guest fields">
-      <header className="ts-gift-manager-head"><div><h2>Guest details <span className="ts-gift-count">{fields.length} extra</span></h2>
-        <p>Click a field label on the guest page to edit its question and Airtable column together. Add event-specific questions here.</p></div>
-        <div className="ts-actions">{draft.coreDetails.company?.hidden&&<button onClick={()=>edit(d=>({...d,coreDetails:{...d.coreDetails,company:{...d.coreDetails.company,hidden:false}}}))}>Restore Company field</button>}
-        <button className="ts-primary" disabled={fields.length>=MAX_DETAIL_FIELDS} onClick={addField}>+ Add field</button></div></header>
-      <div className="ts-gift-table-scroll"><table className="ts-gift-table" aria-label="Additional guest fields"><thead><tr><th scope="col">Question shown to guests</th><th scope="col">Airtable text column</th><th scope="col">Required</th><th scope="col">Actions</th></tr></thead>
-        <tbody>{fields.length===0&&<tr><td colSpan={4}>No extra questions yet.</td></tr>}
-        {fields.map((f,i)=><tr key={f.id}>
-          <td><input aria-label={'Question '+(i+1)} maxLength={60} value={f.label} onChange={e=>updateField(f.id,{label:e.target.value})}/></td>
-          <td><input aria-label={'Airtable column '+(i+1)} maxLength={60} value={f.airtableColumn} onChange={e=>updateField(f.id,{airtableColumn:e.target.value})} placeholder={generatedColumn(f.label,f.id)??'Enter a column name'}/><small>{f.airtableColumn?'Uses this column.':'Generated from the question.'}</small></td>
-          <td><input type="checkbox" aria-label={'Required field '+(i+1)} checked={f.required} onChange={e=>updateField(f.id,{required:e.target.checked})}/></td>
-          <td><button className="ts-remove-gift" aria-label={'Remove question '+(i+1)} onClick={()=>removeField(f.id)}>−</button></td>
-        </tr>)}</tbody></table></div>
-      <small className="ts-gift-footnote">Type a question and leave its Airtable column blank to generate one during setup. Use a custom column name only if needed. Removing a question keeps its old answers and column.</small>
-    </section>}
       {panel==='Airtable setup'&&<div>
       
       <p>Only guest inputs create columns. Design text and preview answers are never sent.</p>
@@ -570,17 +575,17 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
           onSection={!website&&!preview?selectPart:undefined} onGift={!website&&!preview&&page.id==='gift'?editGiftFromPage:undefined}
           selectedSection={part?.id} selectedCopy={native?.slot} onCopy={!website&&!preview?editSlot:undefined}
           onBackdrop={!website?()=>{finishInline();select(null);setNative(null);setPart(null);setWallScope('page');setPanel('Appearance')}:undefined}
-          onCopyBox={(slot,changes,gesture)=>grouped(gesture,()=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[slot]:cleanCopyStyle({...p.copyStyles?.[slot],...changes})}})))}
+          onCopyBox={detailsOnly?undefined:(slot,changes,gesture)=>grouped(gesture,()=>changePage(p=>({...p,copyStyles:{...p.copyStyles,[slot]:cleanCopyStyle({...p.copyStyles?.[slot],...changes})}})))}
           renderDesign={website
             ? guestPage&&(guestPage.useDesign||safeSiteStep>=siteSteps.length)?(onAction)=><PublishedArtwork page={guestPage} photo={productImage} welcome={safeSiteStep===0} onAction={onAction} transparent/>:null
             : page.useDesign||!canEditOriginal?(onAction)=><PublishedArtwork page={page} photo={productImage} welcome={page.id==='welcome'} onAction={onAction}
-              renderEditor={preview?undefined:editArt} transparent/>:null}
+              renderEditor={preview||detailsOnly?undefined:editArt} transparent/>:null}
           designHasAction={(website?guestPage:page)?.layers.some(l=>l.id==='button-copy'&&l.kind==='text'&&l.text.trim())}/>
       </section>
       {!website&&!panel&&(native||part||active)&&<aside ref={inspector} className="ts-pane ts-properties">
         <button className="ts-dismiss" aria-label="Close selection controls" onClick={()=>{finishInline();select(null);setNative(null);setPart(null)}}>×</button>
         {native&&!preview?<div className="ts-native-panel"><h3>Text</h3>
-          {!fixedContactSlot(native.slot)&&(native.core||native.detail||native.giftField)&&<details className="ts-field-mapping"><summary>Field settings</summary>
+          {!detailsOnly&&!fixedContactSlot(native.slot)&&(native.core||native.detail||native.giftField)&&<details className="ts-field-mapping"><summary>Field settings</summary>
             <label>Airtable column name<input aria-label="Airtable column name" maxLength={60}
               placeholder={native.core?CORE_COLUMNS[native.core]:(generatedColumn(native.text,native.detail||native.giftField)??'Type a column name')}
               value={native.airtableColumn} onChange={e=>updateMapping({...native,airtableColumn:e.target.value})}/></label>
@@ -590,14 +595,14 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
             {native.core==='phone'&&<small>This stays a phone number for collection messages.</small>}
             {native.core==='email'&&<small>This stays an email address so one guest can’t claim twice.</small>}
           </details>}
-          {(fixedContactSlot(native.slot)||!native.slot.endsWith('-placeholder'))&&<>
-            {fixedContactSlot(native.slot)&&<small>Required contact field · style only</small>}
+          {(detailsOnly||fixedContactSlot(native.slot)||!native.slot.endsWith('-placeholder'))&&<>
+            {detailsOnly&&<small>Details page · appearance only</small>}
             <label>Font<select aria-label="Text font" value={copyStyle.font||''} onChange={e=>updateCopyStyle({font:e.target.value})}><option value="">Default</option>{Object.entries(fontNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
             <Colour label="Selected text colour" value={copyStyle.color??draft.guestTheme.text} onChange={color=>updateCopyStyle({color})}/>
             <div className="ts-fields"><label>Text size<input type="number" min="8" max="90" value={copyStyle.fontSize??''} placeholder="Default" onChange={e=>updateCopyStyle({fontSize:e.target.value===''?null:Number(e.target.value)})}/></label>
               <label>Text alignment<select value={copyStyle.align??''} onChange={e=>updateCopyStyle({align:e.target.value})}><option value="">Default</option><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></label>
-              <details><summary>Position</summary><label>Horizontal offset<input type="number" min="-120" max="120" value={copyStyle.x} onChange={e=>updateCopyStyle({x:Number(e.target.value)})}/></label>
-              <label>Vertical offset<input type="number" min="-120" max="120" value={copyStyle.y} onChange={e=>updateCopyStyle({y:Number(e.target.value)})}/></label></details></div>
+              {!detailsOnly&&<details><summary>Position</summary><label>Horizontal offset<input type="number" min="-120" max="120" value={copyStyle.x} onChange={e=>updateCopyStyle({x:Number(e.target.value)})}/></label>
+              <label>Vertical offset<input type="number" min="-120" max="120" value={copyStyle.y} onChange={e=>updateCopyStyle({y:Number(e.target.value)})}/></label></details>}</div>
             <button onClick={()=>changePage(p=>{const copyStyles={...p.copyStyles};delete copyStyles[native.slot];return {...p,copyStyles};})}>Reset text formatting</button>
           </>}
           <div className="ts-actions"><button onClick={()=>setNative(null)}>Done</button></div>
@@ -621,8 +626,8 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false}
             <label>Section image position<select value={partStyle.wallpaper.position} onChange={e=>changeSection(part.id,{wallpaper:{...partStyle.wallpaper,position:e.target.value}})}><option value="center">Centre</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
             <label>Section white overlay<input type="range" min="0" max="95" value={partStyle.wallpaper.wash} onChange={e=>changeSection(part.id,{wallpaper:{...partStyle.wallpaper,wash:Number(e.target.value)}})}/></label>
           </>}
-          {part.optional&&<label className="ts-check"><input type="checkbox" checked={partStyle.hidden} onChange={e=>changeSection(part.id,{hidden:e.target.checked})}/> Hide from guests</label>}
-          {partGroup.length>1&&<div className="ts-actions"><button disabled={partIndex===0} onClick={()=>shiftSection(-1)}>Move up</button><button disabled={partIndex===partGroup.length-1} onClick={()=>shiftSection(1)}>Move down</button></div>}
+          {!detailsOnly&&part.optional&&<label className="ts-check"><input type="checkbox" checked={partStyle.hidden} onChange={e=>changeSection(part.id,{hidden:e.target.checked})}/> Hide from guests</label>}
+          {!detailsOnly&&partGroup.length>1&&<div className="ts-actions"><button disabled={partIndex===0} onClick={()=>shiftSection(-1)}>Move up</button><button disabled={partIndex===partGroup.length-1} onClick={()=>shiftSection(1)}>Move down</button></div>}
           <button onClick={()=>clearSection(part.id)}>Reset section styling</button>
         </div>:active&&page.useDesign&&!preview ? <>
           <label>Layer name<input value={active.name} onChange={e=>change(active.id,{name:e.target.value})}/></label>
