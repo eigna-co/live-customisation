@@ -8,8 +8,10 @@ import siteTemplate from './published-site.json';
 import EVENT from '../firebase-functions/event-config.json';
 import { validatePersonalisation } from '../firebase-functions/personalisation';
 import {MAX_VALUE,publicDetailFields,approvedCoreDetails} from '../firebase-functions/detail-fields';
+import { normalisePhone } from '../firebase-functions/phone';
 import { createRequestId } from './request-id';
 import { withSubmissionRetry } from './submission-retry';
+import { unavailableReason } from './gift-availability';
 
 // ─────────────────────────────────────────────────────────────
 const approvedCoreGuestDetails=approvedCoreDetails(EVENT.coreDetails);
@@ -291,7 +293,7 @@ function StepNavigation({ onBack, onNext, nextLabel = 'Next →', nextDisabled =
   </div>;
 }
 
-function Field({ label, name, value, onChange, placeholder, type = 'text', hint, hintError, optional, maxLength, rightAdornment, autoComplete, inputMode, copyName=name }) {
+function Field({ label, name, value, onChange, onBlur, placeholder, type = 'text', hint, hintError, optional, maxLength, rightAdornment, prefix, autoComplete, inputMode, copyName=name }) {
   const [focused, setFocused] = useState(false);
   const inputId = useId();
   const hintId = `${inputId}-hint`;
@@ -307,7 +309,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
         }}>
           <GuestCopy slot={copyName+'-label'}>{label}</GuestCopy> {optional && <span style={{ opacity: 0.55 }}>— optional</span>}
         </label>
-        {maxLength && (
+        {maxLength && name !== 'phone' && (
           <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--fg-dim)' }}>
             {editing?0:value.length}/{maxLength}
           </span>
@@ -315,9 +317,11 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
       </div>
       <div style={{
         position: 'relative',
-        borderBottom: `1px solid ${focused ? 'var(--accent)' : 'var(--line)'}`,
+        display: 'flex', alignItems: 'center', gap: name === 'phone' ? 8 : 12,
+        borderBottom: `1px solid ${hintError ? '#B42318' : focused ? 'var(--accent)' : 'var(--line)'}`,
         transition: 'border-color .2s',
       }}>
+        {prefix && <span style={{ fontFamily: 'var(--body)', fontSize: 18, flexShrink: 0 }}>{prefix}</span>}
         {editing?<div id={inputId} style={{padding:'8px 0',fontFamily:'var(--display)',fontSize:18,fontWeight:500,color:'var(--fg-dim)'}}>
           <GuestCopy slot={copyName+'-placeholder'} fallback={fieldPlaceholder??''}>{fieldPlaceholder||'Edit placeholder'}</GuestCopy>
         </div>:<input
@@ -327,9 +331,9 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
           required={!optional} autoComplete={autoComplete} inputMode={inputMode}
           aria-invalid={hintError || undefined}
           aria-describedby={hint ? hintId : undefined}
-          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+          onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur?.(); }}
           style={{
-            width: '100%', border: 'none', outline: 'none', background: 'transparent',
+            width: '100%', minWidth: 0, border: 'none', outline: 'none', background: 'transparent',
             color: 'var(--fg)', fontFamily: 'var(--display)', fontSize: 18, fontWeight: 500,
             padding: '8px 0', letterSpacing: -0.1,
           }}
@@ -337,7 +341,7 @@ function Field({ label, name, value, onChange, placeholder, type = 'text', hint,
         {rightAdornment && <div style={{ position: 'absolute', right: 0, top: 8 }}>{rightAdornment}</div>}
       </div>
       {hint && (
-        <div id={hintId} role={hintError ? 'alert' : undefined} style={{ marginTop: 6, fontFamily: 'var(--body)', fontSize: 12, color: hintError ? 'var(--accent-text)' : 'var(--fg-dim)' }}>{hintError?hint:<GuestCopy slot={copyName+'-hint'}>{hint}</GuestCopy>}</div>
+        <div id={hintId} role={hintError ? 'alert' : undefined} style={{ marginTop: 6, fontFamily: 'var(--body)', fontSize: 12, color: hintError ? '#B42318' : 'var(--fg-dim)' }}>{hintError?hint:<GuestCopy slot={copyName+'-hint'}>{hint}</GuestCopy>}</div>
       )}
     </div>
   );
@@ -585,9 +589,23 @@ function WelcomeScreen({ onStart, eventName, venue, lineCopy, mobile }) {
   );
 }
 
+const PHONE_CODES = [
+  ['+65', 'Singapore'], ['+60', 'Malaysia'], ['+62', 'Indonesia'],
+  ['+63', 'Philippines'], ['+66', 'Thailand'], ['+84', 'Vietnam'],
+  ['+86', 'China'], ['+852', 'Hong Kong'], ['+886', 'Taiwan'],
+  ['+81', 'Japan'], ['+82', 'South Korea'], ['+91', 'India'],
+  ['+61', 'Australia'], ['+64', 'New Zealand'], ['+44', 'United Kingdom'],
+  ['+1', 'United States / Canada'], ['+49', 'Germany'], ['+33', 'France'],
+  ['+971', 'United Arab Emirates'],
+];
+
 function DetailsScreen({ data, setData, onNext, onBack, mobile, detailFields=[], coreDetails={} }) {
+  const [touched, setTouched] = useState({ email: false, phone: false });
+  const [phoneCode, setPhoneCode] = useState(() => PHONE_CODES.find(([code]) => data.phone.startsWith(code))?.[0] || 'other');
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email);
-  const validPhone = /^\+65[89]\d{7}$/.test(data.phone.replace(/[\s-]/g, ''));
+  const validPhone = Boolean(normalisePhone(data.phone));
+  const emailError = touched.email && !validEmail;
+  const phoneError = touched.phone && !validPhone;
   const valid =
     data.name.trim().length > 0 &&
     (coreDetails.company?.hidden||data.company.trim().length > 0) &&
@@ -607,14 +625,37 @@ function DetailsScreen({ data, setData, onNext, onBack, mobile, detailFields=[],
         <Field
           label={coreDetails.email?.label||"Company email"} name="email" autoComplete="email" inputMode="email"
           value={data.email} onChange={v => setData({ ...data, email: v })}
+          onBlur={() => setTouched(current => ({ ...current, email: true }))}
           placeholder="you@company.com" type="email" maxLength={254}
-          hint="One gift per email address across the whole event."
+          hint={emailError ? 'Email invalid' : 'One gift per email address across the whole event.'}
+          hintError={emailError}
         />
         <Field
-          label={coreDetails.phone?.label||"Mobile"} name="phone" autoComplete="tel" inputMode="tel"
-          value={data.phone} onChange={v => setData({ ...data, phone: v })}
-          placeholder="+65 9123 4567" type="tel"
-          hint={data.phone && !validPhone ? 'Enter a valid SG mobile number, e.g. +6591234567' : 'Contact number for your order.'}
+          label={coreDetails.phone?.label||"Mobile"} name="phone" autoComplete={phoneCode === 'other' ? 'tel' : 'tel-national'} inputMode="tel"
+          prefix={<span style={{ position: 'relative', display: 'inline-block', width: 60 }}>
+            <select aria-label="Country code" value={phoneCode}
+            onChange={e => {
+              const code = e.target.value;
+              if (code === phoneCode) return;
+              const local = phoneCode === 'other' ? '' : data.phone.slice(phoneCode.length);
+              setPhoneCode(code);
+              setData({ ...data, phone: code === 'other' ? '' : code + local });
+              setTouched(current => ({ ...current, phone: false }));
+            }}
+            style={{ width: '100%', minHeight: 44, border: 'none', borderRight: '1px solid var(--line)', background: 'transparent', color: 'transparent', appearance: 'none', fontFamily: 'var(--display)', fontSize: 18, fontWeight: 500, letterSpacing: -0.1, cursor: 'pointer' }}>
+            {PHONE_CODES.map(([code, country]) => <option key={code} value={code} style={{ color: '#667085' }}>{country} {code}</option>)}
+            <option value="other" style={{ color: '#667085' }}>Other</option>
+          </select>
+          <span aria-hidden="true" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingRight: 8, pointerEvents: 'none', color: '#667085', fontFamily: 'var(--display)', fontSize: 18, fontWeight: 500, letterSpacing: -0.1 }}>
+            <span>{phoneCode === 'other' ? 'Other' : phoneCode}</span><span style={{ fontSize: 11 }}>⌄</span>
+          </span>
+          </span>}
+          value={phoneCode === 'other' ? data.phone : data.phone.slice(phoneCode.length)}
+          onChange={v => setData({ ...data, phone: phoneCode === 'other' ? v : phoneCode + (v.trim().startsWith(phoneCode) ? v.trim().slice(phoneCode.length) : v).replace(/[^0-9]/g, '') })}
+          onBlur={() => setTouched(current => ({ ...current, phone: true }))}
+          placeholder={phoneCode === '+65' ? '9123 4567' : phoneCode === 'other' ? '+44 7400 123456' : 'Mobile number'} type="tel" maxLength={24}
+          hint={phoneError ? (phoneCode === '+65' ? 'Mobile invalid — enter an 8-digit mobile number.' : 'Mobile invalid — check your number and country code.') : (phoneCode === 'other' ? 'Include your country code, e.g. +44 7400 123456.' : 'Contact number for your order.')}
+          hintError={phoneError}
         />
         {detailFields.map(f=><Field key={f.id} name={'detail-'+f.id} label={f.label} optional={!f.required} maxLength={MAX_VALUE}
           value={data.customDetails?.[f.id]??''} onChange={value=>setData({...data,customDetails:{...data.customDetails,[f.id]:value}})}/>)}
@@ -629,10 +670,16 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
   const view=useContext(GuestPreviewContext);
   const out = gift.remaining === 0;
   const unknown = !Number.isSafeInteger(gift.remaining);
-  const card=<button
+  const [attempted, setAttempted] = useState(false);
+  const reason = unavailableReason(gift, EVENT.schedule);
+  const reasonId = useId();
+  return (
+    <>
+    <button
       onDoubleClick={view?.onGift?()=>view.onGift(gift.id):undefined}
-      onClick={() => !out && !unknown && onSelect(gift.id)}
-      disabled={out || unknown}
+      onClick={() => { if (reason) { setAttempted(true); return; } setAttempted(false); onSelect(gift.id); }}
+      aria-disabled={!!reason}
+      aria-describedby={attempted && reason ? reasonId : undefined}
       aria-pressed={selected}
       aria-label={`${gift.name}. ${gift.eventClosed ? 'Orders open on the event dates' : unknown ? 'Checking stock' : out ? 'Sold out' : 'Available to personalise'}`}
       style={{
@@ -668,8 +715,10 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
           )}
         </div>
       </div>
-    </button>;
-  return card;
+    </button>
+    {attempted && reason && <div id={reasonId} role="alert" style={{ color: '#b42318', fontFamily: 'var(--body)', fontSize: 14, lineHeight: 1.4, marginBottom: 16 }}>{reason}</div>}
+    </>
+  );
 }
 
 function GiftPickerScreen({ gifts, selected, setSelected, onNext, onBack, showInventory, mobile, inventoryError, onRefresh }) {
@@ -878,7 +927,7 @@ function TicketScreen({ ticket, gift, personalisation, fontId, data, onCollect, 
           color: 'var(--fg-dim)', textTransform: 'uppercase',
           display: 'flex', justifyContent: 'space-between', marginBottom: 18,
         }}>
-          <GuestCopy slot="ticket-brand">Powered by The Gift Expert</GuestCopy>
+          <GuestCopy slot="ticket-brand">Powered by Nuvei</GuestCopy>
         </div>
         <h1 tabIndex="-1" style={{
           fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace', fontSize: mobile ? 22 : 25, fontWeight: 600,
@@ -937,9 +986,9 @@ function DoneScreen({ onRestart, data, gift, personalisation, mobile }) {
         </div>
         </GuestSection><GuestSection id="done-promo" label="Social and contact card" optional><div style={{ fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 30 }}>
           <GuestCopy slot="social-note">Show it off. Tag</GuestCopy>{' '}
-          <a href="https://www.instagram.com/thegiftexpert_sg/" target="_blank" rel="noopener noreferrer"
+          <a href="https://www.instagram.com/nuvei_official/" target="_blank" rel="noopener noreferrer"
             style={{ color: 'var(--fg)', fontWeight: 600, textDecoration: 'none', borderBottom: '1px solid var(--accent)' }}>
-            <GuestCopy slot="social-label">@thegiftexpert_sg</GuestCopy>
+            <GuestCopy slot="social-label">@nuvei_official</GuestCopy>
           </a>
         </div>
         <div style={{ background: 'var(--surface)', borderRadius: 14, padding: 16, border: '1px solid var(--line)' }}>

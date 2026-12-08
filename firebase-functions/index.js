@@ -8,6 +8,7 @@ const { getAuth } = require('firebase-admin/auth');
 const { createHttpHandler } = require('./http-adapter');
 const { createQueueHandler } = require('./queue-service');
 const { syncOrder } = require('./airtable-mirror');
+const { reconcileOrders } = require('./airtable-reconciliation');
 const { notifyReady } = require('./sms-notification');
 const { checkBalance } = require('./twilio-balance');
 const EVENT = require('./event-config.json');
@@ -27,7 +28,7 @@ exports.redemptions = onRequest({
 
 exports.mirrorOrders = onDocumentWritten({
   document: `events/${EVENT.id}/orders/{orderId}`,
-  region: 'asia-southeast1', timeoutSeconds: 60, maxInstances: 2,
+  region: 'asia-southeast1', timeoutSeconds: 120, maxInstances: 1, concurrency: 1,
   retry: false,
   secrets: ['AIRTABLE_TOKEN'].map(name => defineSecret(name)),
 }, async event => {
@@ -35,6 +36,12 @@ exports.mirrorOrders = onDocumentWritten({
     await syncOrder({ db: getDb(), orderRef: event.data.after.ref });
   }
 });
+
+exports.reconcileAirtableOrders = onSchedule({
+  schedule: 'every 5 minutes', region: 'asia-southeast1',
+  timeoutSeconds: 540, minInstances: 0, maxInstances: 1, retryCount: 0,
+  secrets: ['AIRTABLE_TOKEN'].map(name => defineSecret(name)),
+}, async () => { await reconcileOrders({ db: getDb() }); });
 
 exports.notifyCollection = onDocumentWritten({
   document: `events/${EVENT.id}/orders/{orderId}`,

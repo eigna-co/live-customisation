@@ -44,13 +44,25 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     const start = Date.parse(trial?.startsAt), end = Date.parse(trial?.expiresAt);
     if (trial?.enabled !== true || !/^[a-z0-9-]{1,64}$/.test(trial.id || '') ||
         !Number.isSafeInteger(trial.capacity) || trial.capacity < 1 || trial.capacity > 50 ||
-        !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 7 * 86400000 || at < start || at >= end) return null;
+        !Number.isFinite(start) || at < start) return null;
+    // An unlimited window must be explicit; missing or invalid finite expiry still closes testing.
+    if (trial.openEnded === true ? trial.expiresAt != null :
+        !Number.isFinite(end) || end <= start || end - start > 7 * 86400000 || at >= end) return null;
     return { day: `trial-${trial.id}`, isTest: true, trialId: trial.id, capacity: trial.capacity };
   }
   function stockPlan(product, window) {
+    const finalDay = Math.max(...eventConfig.schedule.days);
+    const rollover = !window.isTest && product.rolloverToFinalDay === true && Number(window.day.split('-').at(-1)) === finalDay;
     return { key: window.isTest ? `${window.day}-${product.id}` : product.id,
       total: window.isTest ? window.capacity : product.quantity,
-      daily: window.isTest ? window.capacity : product.dailyQuantity };
+      daily: window.isTest ? window.capacity : rollover ? product.quantity : product.dailyQuantity,
+      rollover };
+  }
+  function dailyInventory(snap, plan) {
+    const daily = inventoryData(snap, plan.daily);
+    // Upgrade the old fixed daily allocation when rollover is enabled.
+    // The event-wide transactional stock cap still enforces 100 total.
+    return plan.rollover ? { ...daily, capacity: plan.daily } : daily;
   }
   async function staff(event) {
     const token = event.headers?.authorization?.match(/^Bearer (\S+)$/i)?.[1];
@@ -97,7 +109,7 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       const dailyRef = db.doc(`${paths.root}/inventory/${plan.key}-${day}`);
       const [stock, dailyStock] = await Promise.all([tx.get(stockRef), tx.get(dailyRef)]);
       const inventory = inventoryData(stock, plan.total);
-      const daily = inventoryData(dailyStock, plan.daily);
+      const daily = dailyInventory(dailyStock, plan);
       if (inventory.reserved >= Math.min(inventory.capacity, plan.total) || daily.reserved >= Math.min(daily.capacity, plan.daily)) fail(409, 'Today’s allocation is sold out.', 'sold-out');
       const order = { ...details, ...(eventConfig.airtableTarget?{airtableTarget:eventConfig.airtableTarget,airtableGiftValue:product.airtableGiftValue||details.gift}:{}), ...(customDetails.length?{customDetails}:{}), ...(coreAirtableValues.length?{coreAirtableValues}:{}), eventDay: day, ...(window.isTest ? { isTest: true, trialId: window.trialId } : {}), reviewConfirmedAt: at, productId: product.id, ticket, trackingToken, status: 'Queued', createdAt: at, updatedAt: at, version: 0, mirrorState: 'Pending' };
       tx.create(orderRef, order);
@@ -119,7 +131,7 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       const snap = await db.doc(`${paths.root}/inventory/${plan.key}`).get();
       const dailySnap = await db.doc(`${paths.root}/inventory/${plan.key}-${day}`).get();
       const data = inventoryData(snap, plan.total);
-      const daily = inventoryData(dailySnap, plan.daily);
+      const daily = dailyInventory(dailySnap, plan);
       return { id: product.id, remaining: Math.max(0, Math.min(Math.min(data.capacity, plan.total) - data.reserved, Math.min(daily.capacity, plan.daily) - daily.reserved)) };
     }));
     return { products, eventDay: day, eventClosed: !day };
@@ -184,8 +196,8 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
           twilioBalance = balanceSummary(balance.exists ? balance.data() : null, now());
         } catch { /* A balance check must not prevent staff from using the queue. */ }
         return reply(200, { orders: snap.docs.map(doc => {
-          const { name, gift, decoration, font, ticket, status, version, createdAt, mirrorState, smsState, smsProviderStatus, isTest } = doc.data();
-          return { id: doc.id, name, gift, decoration, font, ticket, status, version, createdAt, mirrorState, isTest: isTest === true, smsState: smsState || 'Not queued', smsProviderStatus: smsProviderStatus || null };
+          const { name, gift, decoration, font, ticket, status, version, createdAt, mirrorState, mirrorVerifiedVersion, mirrorVerifiedAt, smsState, smsProviderStatus, isTest } = doc.data();
+          return { id: doc.id, name, gift, decoration, font, ticket, status, version, createdAt, mirrorState, airtableVerified: mirrorState === 'Synced' && mirrorVerifiedVersion === version, mirrorVerifiedAt: mirrorVerifiedAt || null, isTest: isTest === true, smsState: smsState || 'Not queued', smsProviderStatus: smsProviderStatus || null };
         }), twilioBalance, ...await availability() });
       }
       if (request.action === 'staff-update-status') {

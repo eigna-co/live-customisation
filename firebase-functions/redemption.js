@@ -36,11 +36,7 @@ function normaliseEmail(value) {
   return email;
 }
 
-function normalisePhone(value) {
-  if (typeof value !== 'string') return null;
-  const phone = value.replace(/[\s-]/g, '');
-  return /^\+65[89]\d{7}$/.test(phone) ? phone : null;
-}
+const { normalisePhone } = require('./phone');
 
 function escapeFormulaString(value) {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');

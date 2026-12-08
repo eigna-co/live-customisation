@@ -1,5 +1,6 @@
 const settings = require('./integration-config.json').sms;
 const sidPattern = /^SM[0-9a-f]{32}$/i;
+const { normalisePhone } = require('./phone');
 
 function collectionMessage(order, config = settings) {
   if (!/^NU·[0-9A-F]{10}$/.test(order.ticket || '')) throw new Error('Invalid ticket');
@@ -17,7 +18,7 @@ async function notifyReady({ db, orderRef, config = settings, env = process.env,
       tx.update(orderRef, { smsState: 'Blocked', smsError: 'SMS is not configured.' });
       return null;
     }
-    if (!/^SK[0-9a-f]{32}$/i.test(env.TWILIO_API_KEY) || !/^\+65[89]\d{7}$/.test(value.phone || '')) {
+    if (!/^SK[0-9a-f]{32}$/i.test(env.TWILIO_API_KEY) || !normalisePhone(value.phone)) {
       tx.update(orderRef, { smsState: 'Blocked', smsError: 'Invalid SMS configuration or recipient.' });
       return null;
     }

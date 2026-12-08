@@ -93,13 +93,17 @@ export default function StaffScreen() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}><a href="https://console.twilio.com/" target="_blank" rel="noopener noreferrer">Open Twilio</a><button type="button" onClick={() => setBalanceDismissed(true)}>Dismiss</button></div>
       </aside>}
       <div>{products.map(product => <p key={product.id}>Available: {product.remaining}</p>)}</div>
+      {loaded && orders.length > 0 && <aside role="status" aria-label="Airtable record checks" style={{ padding: 16, borderRadius: 12, background: orders.every(order => order.airtableVerified) ? '#F0FDF4' : '#FFF1F2' }}>
+        <strong>Airtable: {orders.filter(order => order.airtableVerified).length} of {orders.length} orders verified</strong>
+        {!orders.every(order => order.airtableVerified) && <p>Some records are awaiting verification. Automatic checks run every 5 minutes. Check the orders marked below before closing the queue.</p>}
+      </aside>}
       {loaded && !orders.length && <p>No orders yet.</p>}
       {loaded && orders.length > 0 && !orders.some(order => filter === 'All' || (filter === 'Active' ? order.status !== 'Collected' : order.status === filter)) && <p>No orders in this view.</p>}
       <div className="staff-orders">{orders.filter(order => filter === 'All' || (filter === 'Active' ? order.status !== 'Collected' : order.status === filter)).map(order => <article key={order.id}>
         <h2>{order.ticket}</h2><p>{order.name} · {order.gift}</p>
         {order.isTest && <p><strong>Test order — not event stock</strong></p>}
         <p>Engraving: <strong>{order.decoration}</strong> · {order.font}</p><p>Status: <strong>{statusLabel(order.status)}</strong></p>
-        <p>Airtable: {mirrorLabel(order.mirrorState)}</p>
+        <p>Airtable: {order.airtableVerified ? 'Record verified' : mirrorLabel(order.mirrorState === 'Synced' ? 'Pending' : order.mirrorState)}</p>
         <p>Collection SMS: {smsLabel(order)}</p>
         {order.smsState === 'Blocked' && <button disabled={busy} onClick={() => update(order, 'staff-retry-sms')}>Retry SMS after setup</button>}
         {advance[order.status] && <button disabled={busy} onClick={() => update(order)}>{order.status === 'Queued' ? 'Start engraving' : order.status === 'Decorating' ? 'Mark ready' : 'Confirm collected'}</button>}

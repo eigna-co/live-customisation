@@ -4,7 +4,7 @@
   "brand": "Nuvei",
   "dateLabel": "20–21 October",
   "schedule": { "year": 2026, "month": 10, "days": [20, 21], "timeZone": "Asia/Singapore" },
-  "trial": { "enabled": true, "id": "boss-20261008", "startsAt": "2026-10-08T03:00:00Z", "expiresAt": "2026-10-11T16:00:00Z", "capacity": 50 },
+  "trial": { "enabled": true, "id": "prep-20261028", "startsAt": "2026-10-27T16:00:00Z", "openEnded": true, "capacity": 50 },
   "ticketPrefix": "NU",
   "websiteFont": "Inter Tight",
   "theme": {
@@ -23,6 +23,7 @@
     "image": "/images/nuvei-adaptor-studio.png",
     "quantity": 100,
     "dailyQuantity": 50,
+    "rolloverToFinalDay": true,
     "samplePlaceholder": "Jane",
     "personalisation": {
       "engravingWidthCm": 3.5,
