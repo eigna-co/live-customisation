@@ -20,8 +20,13 @@ const paletteLabels={background:'Page background',panel:'Card background',surfac
 const uid=()=>globalThis.crypto?.randomUUID?.() ?? 'layer-'+Date.now()+'-'+Math.random().toString(36).slice(2);
 const common=(id,fields)=>cleanLayer(fields,id);
 const loadExisting=()=>{ try { const raw=localStorage.getItem(key); if(raw) return cleanDraft(JSON.parse(raw),otherPages); } catch {} return seed(); };
-function initial(){
-  const base=loadExisting();
+function initial(live=false){
+  const base=live?seed():loadExisting();
+  if(live)base.event={...base.event,variants:eventConfig.products.map(p=>({
+    id:p.id,name:p.name,code:p.code??'',description:p.blurb??'',photo:'',method:'',
+    colour:'#343B3A',daily:p.dailyQuantity,total:p.quantity,detailFields:p.detailFields??[],
+    inputLabel:p.inputLabel??'',inputPlaceholder:p.inputPlaceholder??'',fontNames:p.personalisation.fonts.map(f=>f.name)
+  }))};
   return {...base,detailFields:eventConfig.detailFields??[],coreDetails:draftCoreDetails(eventConfig.coreDetails)};
 }
 function download(value) {
@@ -100,7 +105,7 @@ function fittingTextSize(layer) {
 }
 
 export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,publication,onPublish}) {
-  const [draft,setDraft]=useState(()=>publication?.draft?cleanDraft(publication.draft,otherPages):initial()), draftRef=useRef(draft);
+  const [draft,setDraft]=useState(()=>publication?.draft?cleanDraft(publication.draft,otherPages):initial(!!onPublish)), draftRef=useRef(draft);
   const [pageId,setPageId]=useState(draft.pages[0].id),[selected,select]=useState(null),[preview,setPreview]=useState(false);
   const [website,setWebsite]=useState(startInWebsite),[siteStep,setSiteStep]=useState(0),[desktop,setDesktop]=useState(false);
   const [native,setNative]=useState(null),[part,setPart]=useState(null),[review,setReview]=useState(false);
@@ -113,6 +118,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
   const [wallScope,setWallScope]=useState('all');
   const wallFile=useRef(null),wallTarget=useRef(null);
   const [inline,setInline]=useState(null),inlineRef=useRef(null);
+  const [locked,setLocked]=useState(publication?.draft?.event?.dateFixed===true);
   const revision=useRef(publication?.revision??'');
   const pendingSave=useRef(false);
   const [saving,setSaving]=useState(false);
@@ -296,8 +302,12 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
       const snapshot=JSON.stringify(draftRef.current);
       if(onPublish){
         pendingSave.current=true;setSaving(true);
-        const result=await onPublish(JSON.parse(snapshot),revision.current);
+        const outgoing=JSON.parse(snapshot);
+        if(locked)outgoing.event.dateFixed=true;
+        const result=await onPublish(outgoing,revision.current);
+        if(outgoing.event.dateFixed)setLocked(true);
         revision.current=result.revision;
+        setMessage(result.warnings?.length?result.warnings.join(' '):'Saved live. Airtable columns checked.');
       }else localStorage.setItem(key,snapshot);
       setSaved(snapshot);
       return snapshot===JSON.stringify(draftRef.current);
@@ -493,7 +503,7 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
       <div className="ts-icon-group"><IconButton disabled={detailsOnly} label="Add text" onClick={()=>{closePanel();add('text')}}/><IconButton disabled={detailsOnly} label="Add image" onClick={()=>{closePanel();choosePicture()}}/></div>
       <select aria-label="Settings" value={panel||''} onChange={e=>setPanel(e.target.value||null)}><option value="">Settings</option>
         {['Page settings','Appearance','Layers','Gifts','Event setup','Airtable setup','Template files'].filter(v=>!detailsOnly||!['Page settings','Layers'].includes(v)).map(v=><option key={v}>{v}</option>)}</select></>}
-      {!website&&<button type="button" className="ts-primary" disabled={saving||(!dirty&&(!onPublish||revision.current))} onClick={saveDraft}>Save</button>}
+      {!website&&<button type="button" className="ts-primary" disabled={saving||(!dirty&&!onPublish)} onClick={saveDraft}>Save</button>}
       <button className="ts-primary" onClick={()=>{if(website){const id=guestPages[safeSiteStep]?.id;if(id)goTo(id);setWebsite(false);setPreview(false)}else openWebsite()}}>{website?'Back to editing':'Guest preview'}</button>
     </header>
     {leaveAction&&<dialog className="ts-save-reminder" aria-labelledby="ts-leave-heading" ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setLeaveAction(null)}>
@@ -550,13 +560,14 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
 </>}
       {panel==='Event setup'&&<>          <h2>Availability</h2>
           <label>Event name<input value={draft.event.name} onChange={e=>eventChange({name:e.target.value.slice(0,100)})}/></label>
-          <div className="ts-fields"><label>Start date<input type="date" value={draft.event.start} onChange={e=>eventChange({start:e.target.value})}/></label><label>End date<input type="date" value={draft.event.end} onChange={e=>eventChange({end:e.target.value})}/></label></div>
+          <div className="ts-fields"><label>Start date<input disabled={locked} type="date" value={draft.event.start} onChange={e=>eventChange({start:e.target.value})}/></label><label>End date<input disabled={locked} type="date" value={draft.event.end} onChange={e=>eventChange({end:e.target.value})}/></label></div>
+          {onPublish&&<label><input type="checkbox" checked={locked||draft.event.dateFixed===true} disabled={locked||!draft.event.start||!draft.event.end} onChange={e=>eventChange({dateFixed:e.target.checked})}/> Fix event dates and lock the gift list on Save</label>}
           <label className="ts-check"><input type="checkbox" checked={draft.event.enabled} onChange={e=>eventChange({enabled:e.target.checked})}/> Available in template</label>
           <h2>Event products</h2><p>Manage the available gifts and stock in the table.</p>
           <button onClick={manageGifts}>Manage gifts</button>
           {!!issues.length&&<ul className="ts-issues">{issues.map(x=><li key={x}>{x}</li>)}</ul>}
 </>}
-      {panel==='Gifts'&&<StudioGiftsTable products={draft.event.variants}
+      {panel==='Gifts'&&<StudioGiftsTable start={draft.event.start} end={draft.event.end} locked={locked||draft.event.dateFixed===true} products={draft.event.variants}
       onAdd={addGift} onChange={updateGift} onRemove={removeGift} onMove={moveGift} request={giftEdit} onUpload={chooseGiftPhoto} onPreview={previewGifts} onPreviewGift={id=>leaving(()=>{setProductId(id);setSiteStep(3);setWebsite(true);setPreview(false)})} photo={photo}/>}
       {panel==='Airtable setup'&&<div>
       

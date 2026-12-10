@@ -21,7 +21,9 @@ function jsonResponse(body, ok = true) {
   return { ok, json: async () => body };
 }
 
+let originalFetch;
 test.beforeEach(() => {
+  originalFetch = Object.getOwnPropertyDescriptor(global, 'fetch');
   _test.resetRateLimit();
   process.env.AIRTABLE_TOKEN = 'test-token';
   process.env.AIRTABLE_BASE = 'test-base';
@@ -29,7 +31,8 @@ test.beforeEach(() => {
 });
 
 test.afterEach(() => {
-  delete global.fetch;
+  if (originalFetch) Object.defineProperty(global, 'fetch', originalFetch);
+  else delete global.fetch;
 });
 
 test('rejects every outer HTTP method except POST', async () => {
@@ -132,7 +135,7 @@ test('creates only allow-listed fields with server-controlled values', async () 
 
   assert.equal(response.statusCode, 201);
   const result = JSON.parse(response.body);
-  assert.match(result.ticket, /^NU·[A-F0-9]{10}$/);
+  assert.match(result.ticket, /^TGE·[A-F0-9]{10}$/);
   assert.equal(calls.length, 2);
 
   const submitted = JSON.parse(calls[1].options.body).fields;

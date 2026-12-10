@@ -11,6 +11,7 @@
     "predeploy": ["node scripts/build-firebase.mjs"],
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [
+      {"source": "/api/staff/studio/save", "function": {"functionId": "saveEventStudio", "region": "asia-southeast1"}},
       {"source": "/api/redemptions", "function": {"functionId": "redemptions", "region": "asia-southeast1"}},
       {"source": "/.netlify/functions/airtable", "function": {"functionId": "redemptions", "region": "asia-southeast1"}}
     ],

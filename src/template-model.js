@@ -122,7 +122,7 @@ function cleanDraft(input, legacyPages = []) {
   return {
     version:2, coreDetails:draftCoreDetails(input.coreDetails), detailFields:draftDetailFields(input.detailFields), guestTheme: cleanTheme(input.guestTheme), wallpaper:cleanWallpaper(input.wallpaper),
     event: {
-      name: str(event.name, 100), start: date(event.start), end: date(event.end), enabled: event.enabled === true,
+      name: str(event.name, 100), ...(event.dateFixed===true?{dateFixed:true}:{}), start: date(event.start), end: date(event.end), enabled: event.enabled === true,
       variants: (Array.isArray(event.variants) ? event.variants : []).slice(0,30).map((v, i) => {
         v = v ?? {};
         return {id:safeId(v.id,'variant-'+(i+1),variantIds), name:str(v.name,80), code:str(v.code,30),

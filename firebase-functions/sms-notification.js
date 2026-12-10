@@ -3,7 +3,7 @@ const sidPattern = /^SM[0-9a-f]{32}$/i;
 const { normalisePhone } = require('./phone');
 
 function collectionMessage(order, config = settings) {
-  if (!/^NU·[0-9A-F]{10}$/.test(order.ticket || '')) throw new Error('Invalid ticket');
+  if (!/^(?:TGE|NU)·[0-9A-F]{10}$/.test(order.ticket || '')) throw new Error('Invalid ticket');
   // Use ASCII in SMS: the displayed ticket's middle dot can cause Unicode segmentation.
   const message = gift => `Your personalised ${gift} is ready! Please collect it at ${config.collectionLocation} and show your order reference ${order.ticket.replace('·', '-')}.`;
   const name = typeof order.gift === 'string' ? order.gift.trim() : '';

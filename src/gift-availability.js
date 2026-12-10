@@ -6,8 +6,8 @@ function unavailableReason(gift, schedule, now = Date.now()) {
     }).formatToParts(new Date(now)).map(part => [part.type, part.value]));
     const today = `${parts.year}-${parts.month}-${parts.day}`;
     const eventDate = day => `${schedule.year}-${String(schedule.month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    if (today < eventDate(Math.min(...schedule.days))) return 'Event has not started yet.';
-    if (today > eventDate(Math.max(...schedule.days))) return 'The event has ended.';
+    if (today < (schedule.start ?? eventDate(Math.min(...schedule.days)))) return 'Event has not started yet.';
+    if (today > (schedule.end ?? eventDate(Math.max(...schedule.days)))) return 'The event has ended.';
     return 'Orders are not open right now.';
   }
   if (!Number.isSafeInteger(gift.remaining)) return 'Availability cannot be confirmed yet. Please try again.';

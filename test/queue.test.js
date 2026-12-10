@@ -438,3 +438,54 @@ test('operational details cannot reuse a core Airtable field or share a column',
   assert.throws(()=>approvedDetailFields([field,{...field,id:'extra',airtableColumn:'notes'}]));
   assert.deepEqual(publicDetailFields([field]),[{id:'dietary',label:'Dietary preference',required:false}]);
 });
+
+test('a confirmed gift list retains its identity while live edits change checkout', async()=>{
+  const cfg=structuredClone(eventConfig);
+  cfg.products[0].detailFields=[{id:'thread',label:'Thread',airtableColumn:'Thread colour'}];
+  const {call}=setup({configOverride:cfg});
+  const gift={id:'adaptor',name:'Travel Adaptor',total:1,daily:1,fontNames:['Georgia'],
+    detailFields:[{id:'thread',label:'Choose thread',required:true,airtableColumn:'Thread colour'}]};
+  const draft={version:2,pages:[{id:'welcome'}],event:{dateFixed:true,start:'2026-10-20',end:'2026-10-21',variants:[gift]}};
+  const save=revision=>call('save-studio',{revision,draft},'allowed');
+  const first=await save('');
+  assert.equal(first.httpStatus,200);
+  const order=(email,answers)=>call('create-redemption',{requestId:randomUUID(),redemption:{...details(email),font:'georgia'},customDetails:answers});
+  assert.equal((await order('one@example.test',{})).httpStatus,422);
+  assert.equal((await order('one@example.test',{thread:'Gold'})).httpStatus,201);
+  assert.equal((await call('get-availability')).products[0].remaining,0);
+  gift.total=3;gift.daily=2;
+  const next=await save(first.revision);
+  assert.equal(next.httpStatus,200);
+  assert.equal((await call('get-availability')).products[0].remaining,1);
+  assert.equal((await order('two@example.test',{thread:'Silver'})).httpStatus,201);
+  draft.event.dateFixed=false;draft.event.variants=[];
+  assert.equal((await save(next.revision)).httpStatus,409);
+});
+
+test('confirmed dates control real orders, roster and cumulative allocations', async()=>{
+  const cfg=structuredClone(eventConfig);
+  cfg.trial={...cfg.trial,openEnded:true,expiresAt:null};
+  cfg.products.push({...cfg.products[0],id:'retired',name:'Retired gift'});
+  const {db,call,setTime,create}=setup({configOverride:cfg});
+  const gift={id:'adaptor',name:'Travel Adaptor',total:30,daily:10};
+  const draft={version:2,pages:[{id:'welcome'}],event:{dateFixed:true,start:'2026-12-31',end:'2027-01-02',variants:[gift,{id:'tote',name:'Tote',daily:4,total:8}]}};
+  assert.equal((await call('save-studio',{draft,revision:''},'allowed')).httpStatus,200);
+  setTime('2026-12-30T15:59:59Z');
+  assert.equal((await create('early@example.test')).code,'event-closed');
+  setTime('2026-12-30T16:00:00Z');
+  const availability=()=>call('get-availability');
+  assert.deepEqual((await availability()).products,[{id:'adaptor',remaining:10},{id:'tote',remaining:4}]);
+  const removed=await call('create-redemption',{requestId:randomUUID(),redemption:{...details(),gift:'Retired gift'}});
+  assert.equal(removed.code,'gift-removed');
+  for(let i=0;i<6;i++) assert.equal((await create('guest'+i+'@example.test')).httpStatus,201);
+  const order=[...db.rows].find(([key])=>key.includes('/orders/'))[1];
+  assert.equal(order.eventDay,'2026-12-31');
+  assert.ok(!order.isTest);
+  setTime('2026-12-31T16:00:00Z');
+  assert.deepEqual((await availability()).products,[{id:'adaptor',remaining:14},{id:'tote',remaining:8}]);
+  const tote=await call('create-redemption',{requestId:randomUUID(),redemption:{...details('tote@example.test'),gift:'Tote'}});
+  assert.equal(tote.httpStatus,201);
+  setTime('2027-01-02T16:00:00Z');
+  assert.equal((await availability()).eventClosed,true);
+  assert.equal((await create('late@example.test')).code,'event-closed');
+});

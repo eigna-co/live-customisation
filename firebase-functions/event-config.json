@@ -5,7 +5,7 @@
   "dateLabel": "20–21 October",
   "schedule": { "year": 2026, "month": 10, "days": [20, 21], "timeZone": "Asia/Singapore" },
   "trial": { "enabled": true, "id": "prep-20261028", "startsAt": "2026-10-27T16:00:00Z", "openEnded": true, "capacity": 50 },
-  "ticketPrefix": "NU",
+  "ticketPrefix": "TGE",
   "websiteFont": "Inter Tight",
   "theme": {
     "signalBlue": "#0C98D3",

@@ -708,7 +708,7 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
   const out = gift.remaining === 0;
   const unknown = !Number.isSafeInteger(gift.remaining);
   const [attempted, setAttempted] = useState(false);
-  const reason = unavailableReason(gift, EVENT.schedule);
+  const reason = unavailableReason(gift, gift.dates?{...gift.dates,timeZone:EVENT.schedule.timeZone}:EVENT.schedule);
   const reasonId = useId();
   return (
     <>
@@ -747,7 +747,7 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
               fontFamily: 'var(--mono)', fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase',
               color: out ? '#ff4d4d' : 'var(--fg-dim)', marginTop: 6,
             }}>
-              {gift.eventClosed ? `Orders open ${EVENT.dateLabel}` : unknown ? 'Checking stock…' : out ? 'Sold out' : `${gift.remaining} available`}
+              {gift.eventClosed ? (gift.dates?reason:`Orders open ${EVENT.dateLabel}`) : unknown ? 'Checking stock…' : out ? 'Sold out' : `${gift.remaining} available`}
             </div>
           )}
         </div>
@@ -1143,11 +1143,14 @@ const INITIAL_GIFTS = EVENT.products;
 // ─────────────────────────────────────────────────────────────
 
 export default function App() {
+  const [publishedRoster,setPublishedRoster]=useState(false);
+  const [dates,setDates]=useState(null);
+  const [giftRules,setGiftRules]=useState([]);
   const [activeSite,setActiveSite]=useState(bundledSite);
   useEffect(()=>{
     const controller=new AbortController();
     fetch('/api/redemptions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get-live-design'}),signal:controller.signal})
-      .then(async r=>{if(r.ok){const {design}=await r.json();if(design&&!controller.signal.aborted)setActiveSite(cleanDraft(design));}})
+      .then(async r=>{if(r.ok){const {design,rules,rosterPublished}=await r.json();if(design&&!controller.signal.aborted){setActiveSite(cleanDraft(design));setGiftRules(rules??[]);setPublishedRoster(rosterPublished===true);}}})
       .catch(()=>{});
     return ()=>controller.abort();
   },[]);
@@ -1207,9 +1210,9 @@ export default function App() {
     if (selectedGiftId) {
       setPersonalisation(''); // reset when gift changes
       setData(prev=>({...prev,customDetails:Object.fromEntries(approvedGuestDetails.map(f=>[f.id,prev.customDetails?.[f.id]??'']))}));
-      setFontId(EVENT.products.find(product => product.id === selectedGiftId).personalisation.fonts[0].id);
+      setFontId((giftRules.find(p=>p.id===selectedGiftId)?.fonts??EVENT.products.find(product => product.id === selectedGiftId)?.personalisation.fonts??EVENT.products[0].personalisation.fonts)[0].id);
     }
-  }, [selectedGiftId]);
+  }, [selectedGiftId,giftRules]);
 
   const [inventory, setInventory] = useState({});
   const [inventoryError, setInventoryError] = useState('');
@@ -1223,6 +1226,7 @@ export default function App() {
       if (!Array.isArray(result.products)) throw new Error('Invalid availability');
       setInventory(Object.fromEntries(result.products.map(product => [product.id, product.remaining])));
       setEventClosed(result.eventClosed === true);
+      setDates(result.dates??null);
       setInventoryError('');
     } catch {
       setInventory({});
@@ -1234,13 +1238,20 @@ export default function App() {
     const interval = setInterval(refreshInventory, 30000);
     return () => clearInterval(interval);
   }, []);
-  const gifts = INITIAL_GIFTS.map(gift => {
+  const catalogue=publishedRoster?giftRules.map(rule=>{
+    const base=INITIAL_GIFTS.find(g=>g.id===rule.id);
+    if(base)return {...base,name:rule.name||base.name,code:rule.code||base.code};
+    return {id:rule.id,name:rule.name,code:rule.code,personalisation:{...INITIAL_GIFTS[0].personalisation,fonts:rule.fonts}};
+  }):INITIAL_GIFTS;
+  const gifts = catalogue.map(base => {
+    const rule=giftRules.find(r=>r.id===base.id);
+    const gift=rule?{...base,detailFields:rule.detailFields,personalisation:{...base.personalisation,fonts:rule.fonts}}:base;
     const variants=activeSite?.event.variants??[];
     const d=variants.find(v=>v.id===gift.id)||variants.find(v=>v.name.trim().toLowerCase()===gift.name.trim().toLowerCase());
     const presentation=d?{photo:d.photo||gift.image,engravingPreviewPhoto:d.photo||gift.engravingPreviewPhoto,
       photoBackdrop:d.photoBackdrop,imageFit:d.imageFit,engravingPlacement:d.engravingPlacement??gift.engravingPlacement,
       blurb:d.description||gift.blurb,inputLabel:d.inputLabel||gift.inputLabel,inputPlaceholder:d.inputPlaceholder||gift.inputPlaceholder}:{};
-    return {...gift,...presentation,remaining:inventory[gift.id],eventClosed};
+    return {...gift,...presentation,remaining:inventory[gift.id],eventClosed,dates};
   });
   const selectedGift = gifts.find(g => g.id === selectedGiftId);
 
@@ -1310,7 +1321,8 @@ export default function App() {
       setPersonalisation(validated.decoration);
       setStep(4);
     } catch (error) {
-      if (error.code === 'sold-out') { setSubmitError('This gift has sold out. Please ask the event team.'); refreshInventory(); }
+      if (error.code === 'gift-removed') { setSelectedGiftId(null); setStep(2); setInventoryError('The gift list changed. Refresh to see the current gifts.'); refreshInventory(); }
+      else if (error.code === 'sold-out') { setSubmitError('This gift has sold out. Please ask the event team.'); refreshInventory(); }
       else if (error.code === 'duplicate-email') setSubmitError('This email has already been used. Ask the event team to find your order; do not submit another email.');
       else if (error.code === 'event-closed') setSubmitError('Orders are only accepted on the event dates. Please check with the event team.');
       else if (error.status === 409) setSubmitError('Your request changed or was already used. Please ask the event team for help.');
@@ -1326,7 +1338,7 @@ export default function App() {
   const screenMap = {
     0: <WelcomeScreen
           eventName={activeSite?eventVisuals(activeSite.event).name:tweaks.eventName} venue={tweaks.venue}
-          lineCopy={<>Personalise your travel adaptor. Choose your text and font, then collect at the booth.</>}
+          lineCopy={<>Choose your gift and personalisation, then collect it at the booth.</>}
           onStart={() => go(1)} mobile={isPhone} />,
     1: <DetailsScreen coreDetails={approvedCoreGuestDetails} detailFields={approvedGuestDetails} data={data} setData={setData} onNext={() => go(2)} onBack={() => go(0)} mobile={isPhone} />,
     2: <GiftPickerScreen gifts={gifts} selected={selectedGiftId} setSelected={setSelectedGiftId}
@@ -1344,6 +1356,7 @@ export default function App() {
     5: <DoneScreen data={data} gift={selectedGift} personalisation={personalisation} onRestart={restart} mobile={isPhone} />,
   };
 
+  if(step===3&&!selectedGift)screenMap[3]=screenMap[2];
   const designedPage=activeSite?.pages.find(p=>p.id===SITE_IDS[step]);
   const hasArt=!!designedPage?.useDesign;
   const hasAction=designedPage?.layers.some(l=>l.id==='button-copy'&&l.kind==='text'&&l.text.trim());

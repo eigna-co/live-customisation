@@ -4,6 +4,19 @@ const { createHttpHandler } = require('../firebase-functions/http-adapter');
 const { handler, _test } = require('../firebase-functions/redemption');
 const config = require('../firebase.json');
 
+test('studio save and guest actions use separate endpoints and require staff authentication', async () => {
+  const {createQueueHandler}=require('../firebase-functions/queue-service');
+  let touched=false;
+  const options={authFetch:async()=>{touched=true;throw Error('Unexpected network access');},getDb:()=>{touched=true;throw Error('Unexpected database access');},checkStudioSchema:()=>{touched=true;}};
+  const guest=createQueueHandler({...options,studioEndpoint:'guest'});
+  const staff=createQueueHandler({...options,studioEndpoint:'staff-save'});
+  const request=action=>({httpMethod:'POST',body:JSON.stringify({action}),headers:{}});
+  assert.equal((await guest(request('save-studio'))).statusCode,404);
+  assert.equal((await staff(request('get-availability'))).statusCode,404);
+  assert.equal((await staff(request('save-studio'))).statusCode,401);
+  assert.equal(touched,false);
+});
+
 function response() {
   return {
     set(headers) { this.headers = headers; return this; },
@@ -15,10 +28,10 @@ function response() {
 test('Firebase serves only build output and routes both new and legacy endpoints', () => {
   assert.equal(config.hosting.public, 'dist');
   assert.deepEqual(config.hosting.rewrites.map((rule) => rule.source), [
-    '/api/redemptions', '/.netlify/functions/airtable',
+    '/api/staff/studio/save', '/api/redemptions', '/.netlify/functions/airtable',
   ]);
   for (const rule of config.hosting.rewrites) {
-    assert.equal(rule.function.functionId, 'redemptions');
+    assert.equal(rule.function.functionId, rule.source === '/api/staff/studio/save' ? 'saveEventStudio' : 'redemptions');
     assert.equal(rule.function.region, 'asia-southeast1');
   }
   const headers = Object.fromEntries(config.hosting.headers[0].headers.map(({ key, value }) => [key, value]));

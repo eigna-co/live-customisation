@@ -30,7 +30,9 @@ function GiftFontChoices({gift,onChange}){
   </fieldset>;
 }
 
-export default function StudioGiftsTable({products,onAdd,onChange,onRemove,onMove,request,onUpload,onPreview,onPreviewGift,photo}){
+import {inclusiveDays} from '../firebase-functions/event-dates';
+
+export default function StudioGiftsTable({start,end,locked=false,products,onAdd,onChange,onRemove,onMove,request,onUpload,onPreview,onPreviewGift,photo}){
   const [editing,setEditing]=useState(null),[newId,setNewId]=useState(null);
   const names=useRef(new Map());
   const active=products.find(v=>v.id===editing);
@@ -53,6 +55,7 @@ export default function StudioGiftsTable({products,onAdd,onChange,onRemove,onMov
   };
   const updateQuestion=(id,patch)=>onChange(active.id,{detailFields:active.detailFields.map(f=>f.id===id?{...f,...patch}:f)});
   const removeQuestion=id=>onChange(active.id,{detailFields:active.detailFields.filter(f=>f.id!==id)});
+  const days=inclusiveDays(start,end);
   const qty=value=>Math.max(0,Math.min(999999,parseInt(value,10)||0));
   return <section className="ts-gift-manager" aria-label="Gift manager">
     <header className="ts-gift-manager-head">
@@ -60,32 +63,32 @@ export default function StudioGiftsTable({products,onAdd,onChange,onRemove,onMov
         <p>Add one row per gift. The chosen gift goes in the order’s Airtable Gift field, not a new column for each gift.</p></div>
       <div className="ts-actions">
         <button onClick={onPreview}>Preview gift choices</button>
-        <button className="ts-primary" disabled={products.length>=30} onClick={add}><span aria-hidden="true">＋ </span>Add gift</button>
+        <button className="ts-primary" disabled={locked||products.length>=30} onClick={add}><span aria-hidden="true">＋ </span>Add gift</button>
       </div>
     </header>
     <div className="ts-gift-table-scroll">
       <table className="ts-gift-table" aria-label="Event gifts">
-        <thead><tr><th scope="col">Gift</th><th scope="col">Code</th><th scope="col">Daily cap</th><th scope="col">Total stock</th><th scope="col">Actions</th></tr></thead>
+        <thead><tr><th scope="col">Gift</th><th scope="col">Code</th><th scope="col">Total stock</th><th scope="col">Daily allocation</th><th scope="col">Actions</th></tr></thead>
         <tbody>
           {products.length===0&&<tr><td colSpan="5">No gifts yet. Use Add gift to create one.</td></tr>}
           {products.map((p,i)=><tr key={p.id}>
             <td><div className="ts-gift-name">
               {p.photo?<img src={p.photo===PHOTO?photo:p.photo} alt=""/>:<span className="ts-gift-placeholder" aria-hidden="true">◇</span>}
-              <input ref={el=>{if(el)names.current.set(p.id,el);else names.current.delete(p.id)}} aria-label={'Gift name '+(i+1)} maxLength={80} value={p.name}
+              <input disabled={locked} ref={el=>{if(el)names.current.set(p.id,el);else names.current.delete(p.id)}} aria-label={'Gift name '+(i+1)} maxLength={80} value={p.name}
                 onChange={e=>onChange(p.id,{name:e.target.value})}/>
             </div></td>
-            <td><input aria-label={'Gift code '+(i+1)} maxLength={30} value={p.code??''} onChange={e=>onChange(p.id,{code:e.target.value})} placeholder="GIFT-01"/></td>
-            <td><input aria-label={'Daily cap '+(i+1)} aria-invalid={p.daily>p.total||undefined} type="number" min="0" max="999999" value={p.daily} onChange={e=>onChange(p.id,{daily:qty(e.target.value)})}/></td>
-            <td><input aria-label={'Total stock '+(i+1)} type="number" min="0" max="999999" value={p.total} onChange={e=>onChange(p.id,{total:qty(e.target.value)})}/></td>
+            <td><input disabled={locked} aria-label={'Gift code '+(i+1)} maxLength={30} value={p.code??''} onChange={e=>onChange(p.id,{code:e.target.value})} placeholder="GIFT-01"/></td>
+            <td><input aria-label={'Total stock '+(i+1)} type="number" min="0" max="999999" value={p.total} onChange={e=>onChange(p.id,{total:qty(e.target.value),...(days&&(!p.daily||p.daily===Math.ceil(p.total/days))?{daily:Math.ceil(qty(e.target.value)/days)}:{})})}/></td>
+            <td><input aria-label={'Daily cap '+(i+1)} aria-invalid={p.daily>p.total||undefined} type="number" min="0" max="999999" value={p.daily} onChange={e=>onChange(p.id,{daily:qty(e.target.value)})}/>{days>0&&<small>Suggested: {Math.ceil(p.total/days)} per day</small>}</td>
             <td><div className="ts-actions ts-gift-row-actions">
               <button aria-expanded={editing===p.id} aria-label={'Details for '+(p.name||'gift '+(i+1))} onClick={()=>setEditing(editing===p.id?null:p.id)}>Details</button>
-              <button aria-label={'Remove '+(p.name||'gift '+(i+1))} className="ts-remove-gift" title="Remove gift (can be undone)" onClick={()=>{onRemove(p.id);if(editing===p.id)setEditing(null)}}>−</button>
+              <button disabled={locked} aria-label={'Remove '+(p.name||'gift '+(i+1))} className="ts-remove-gift" title="Remove gift (can be undone)" onClick={()=>{onRemove(p.id);if(editing===p.id)setEditing(null)}}>−</button>
             </div></td>
           </tr>)}
         </tbody>
       </table>
     </div>
-    <small className="ts-gift-footnote">{products.some(p=>p.daily>p.total)?'Daily cap cannot exceed total stock.': 'New gifts start with zero stock. Set both limits to make a gift selectable in the preview.'}</small>
+    <small className="ts-gift-footnote">{products.some(p=>p.daily>p.total)?'Daily cap cannot exceed total stock.': days?days+' event day'+(days===1?'':'s')+'. Unclaimed daily stock carries forward on confirmed dates.':'Choose start and end dates for a suggested daily allocation.'}</small>
     {active&&<div className="ts-gift-details" aria-label="Gift details">
       <h3>{active.name||'Gift'} details</h3>
       <div className="ts-gift-details-fields">
@@ -125,8 +128,8 @@ export default function StudioGiftsTable({products,onAdd,onChange,onRemove,onMov
           <button onClick={()=>onPreviewGift(active.id)}>Preview this gift’s form</button></div>
       </section>
       <div className="ts-actions">
-        <button disabled={products[0]?.id===active.id} onClick={()=>onMove(active.id,-1)}>Move gift up</button>
-        <button disabled={products.at(-1)?.id===active.id} onClick={()=>onMove(active.id,1)}>Move gift down</button>
+        <button disabled={locked||products[0]?.id===active.id} onClick={()=>onMove(active.id,-1)}>Move gift up</button>
+        <button disabled={locked||products.at(-1)?.id===active.id} onClick={()=>onMove(active.id,1)}>Move gift down</button>
         <button onClick={()=>setEditing(null)}>Done</button></div>
     </div>}
   </section>;

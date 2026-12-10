@@ -15,7 +15,23 @@ const EVENT = require('./event-config.json');
 const { createGetDb } = require('./firebase-db');
 const webApiKey = defineString('EVENT_WEB_API_KEY', { default: '' });
 const getDb = createGetDb({ getApps, initializeApp, getFirestore });
-const handler = createQueueHandler({ getDb, verifyToken: token => { getDb(); return getAuth().verifyIdToken(token, true); }, webApiKey: () => webApiKey.value() });
+const {checkStudioSchema}=require('./studio-schema');
+const serviceOptions = { getDb, verifyToken: token => { getDb(); return getAuth().verifyIdToken(token, true); }, webApiKey: () => webApiKey.value() };
+const handler = createQueueHandler({ ...serviceOptions, studioEndpoint: 'guest' });
+const studioAirtableToken = defineSecret('EVENT_STUDIO_AIRTABLE_TOKEN');
+function checkPublishedSchema(rules, config, previous) {
+  return checkStudioSchema(rules, config, previous, {env:{
+    AIRTABLE_BASE:process.env.AIRTABLE_BASE, AIRTABLE_TABLE:process.env.AIRTABLE_TABLE,
+    AIRTABLE_TOKEN:studioAirtableToken.value()
+  }});
+}
+const staffSaveHandler = createQueueHandler({ ...serviceOptions, studioEndpoint: 'staff-save', checkStudioSchema:checkPublishedSchema });
+
+exports.saveEventStudio = onRequest({
+  region: 'asia-southeast1', timeoutSeconds: 120, memory: '256MiB', maxInstances: 2,
+  secrets: [studioAirtableToken],
+  invoker: 'public',
+}, createHttpHandler(staffSaveHandler));
 
 exports.redemptions = onRequest({
   region: 'asia-southeast1',

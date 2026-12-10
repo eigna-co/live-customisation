@@ -1,4 +1,6 @@
 const {loadStudio,saveStudio,guestDesign}=require('./live-studio');
+const {applyRule}=require('./studio-rules');
+const {publishedDates,confirmedWindow,offeredProducts,remainingStock}=require('./event-dates');
 const crypto = require('node:crypto');
 const config = require('./event-config.json');
 const { _test: validation } = require('./redemption');
@@ -16,7 +18,7 @@ const fail = (status, message, code) => { throw new ApiError(status, message, co
 const nextStatus = { Queued: 'Decorating', Decorating: 'Ready', Ready: 'Collected' };
 const receipt = order => ({ ticket: order.ticket, trackingToken: order.trackingToken, status: order.status });
 
-function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetch = fetch, now = Date.now, eventConfig = config }) {
+function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetch = fetch, checkStudioSchema, studioEndpoint, now = Date.now, eventConfig = config }) {
   const configuredProducts=new Map(eventConfig.products.map(p=>[p.name.trim().toLowerCase(),p]));
   const coreDetails=approvedCoreDetails(eventConfig.coreDetails);
   const configuredDetailFields=approvedDetailFields(eventConfig.detailFields);
@@ -33,12 +35,13 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     if (Number(parts.year) !== schedule.year || Number(parts.month) !== schedule.month || !schedule.days.includes(Number(parts.day))) return null;
     return `${parts.year}-${parts.month}-${parts.day}`;
   }
-  function inventoryData(snap, capacity) {
+  function inventoryData(snap, capacity, usePublished=false) {
     const value = snap.exists ? snap.data() : { capacity, reserved: 0 };
     if (!Number.isSafeInteger(value.capacity) || value.capacity < 0 || !Number.isSafeInteger(value.reserved) || value.reserved < 0) fail(503, 'Stock is unavailable. Please contact the event team.');
-    return value;
+    return usePublished?{...value,capacity}:value;
   }
-  function orderWindow(at) {
+  function orderWindow(at, dates) {
+    if (dates) return confirmedWindow(at, dates, eventConfig.schedule.timeZone);
     const day = eventDay(at);
     if (day) return { day, isTest: false };
     const trial = eventConfig.trial;
@@ -53,14 +56,14 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
   }
   function stockPlan(product, window) {
     const finalDay = Math.max(...eventConfig.schedule.days);
-    const rollover = !window.isTest && product.rolloverToFinalDay === true && Number(window.day.split('-').at(-1)) === finalDay;
+    const rollover = !window.dayNumber && !window.isTest && product.rolloverToFinalDay === true && Number(window.day.split('-').at(-1)) === finalDay;
     return { key: window.isTest ? `${window.day}-${product.id}` : product.id,
-      total: window.isTest ? window.capacity : product.quantity,
-      daily: window.isTest ? window.capacity : rollover ? product.quantity : product.dailyQuantity,
-      rollover };
+      total: window.isTest ? (product.studioStock?Math.min(window.capacity,product.quantity):window.capacity) : product.quantity,
+      daily: window.isTest ? (product.studioStock?Math.min(window.capacity,product.dailyQuantity):window.capacity) : rollover ? product.quantity : product.dailyQuantity,
+      rollover, dayNumber:window.dayNumber, published:product.studioStock };
   }
   function dailyInventory(snap, plan) {
-    const daily = inventoryData(snap, plan.daily);
+    const daily = inventoryData(snap, plan.daily,plan.published);
     // Upgrade the old fixed daily allocation when rollover is enabled.
     // The event-wide transactional stock cap still enforces 100 total.
     return plan.rollover ? { ...daily, capacity: plan.daily } : daily;
@@ -78,23 +81,39 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     if (request.reviewConfirmed !== true) fail(422, 'Please review and confirm your engraving details.', 'review-required');
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(request.requestId || '')) fail(422, 'Invalid request reference.');
     if (Object.hasOwn(request.redemption || {}, 'decorationBottom')) fail(422, 'Only the top area can be personalised. The bottom has a pre-engraved Nuvei logo.');
-    const details = validation.validateRedemption(request.redemption,configuredProducts,{requireCompany:!coreDetails.company?.hidden});
-    if (!details) fail(422, 'Invalid redemption details.');
-    const product=configuredProducts.get(details.gift);
-    const customDetails=guestDetailValues(byGift.get(product.id),request.customDetails);
-    if(!customDetails)fail(422,'Check your additional guest details.','invalid-custom-details');
-    const coreAirtableValues=eventConfig.airtableTarget?Object.entries(coreDetails).flatMap(([key,f])=>f.airtableColumn&&details[key]?[{column:f.airtableColumn,value:details[key]}]:[]):[];
-    const fingerprint = digest(JSON.stringify(customDetails.length?{...details,customDetails}:details));
+    const rawGift=String(request.redemption?.gift??'').trim().toLowerCase();
+    const validate=(product)=>{
+      const products=product?new Map([[rawGift,product]]):configuredProducts;
+      const details = validation.validateRedemption(request.redemption,products,{requireCompany:!coreDetails.company?.hidden});
+      if (!details) fail(422, 'Invalid redemption details.');
+      product??=configuredProducts.get(details.gift);
+      const customDetails=guestDetailValues([...configuredDetailFields,...approvedDetailFields(product.detailFields)],request.customDetails);
+      if(!customDetails)fail(422,'Check your additional guest details.','invalid-custom-details');
+      const coreAirtableValues=eventConfig.airtableTarget?Object.entries(coreDetails).flatMap(([key,f])=>f.airtableColumn&&details[key]?[{column:f.airtableColumn,value:details[key]}]:[]):[];
+      const fingerprint = digest(JSON.stringify(customDetails.length?{...details,customDetails}:details));
+      return {details,product,customDetails,coreAirtableValues,fingerprint};
+    };
     const db = getDb();
-    const at = now();
-    const window = orderWindow(at);
-    const orderId = digest(window?.isTest ? `${window.trialId}:${details.email}` : details.email);
     const requestRef = db.doc(`${paths.root}/requests/${request.requestId}`);
     // Generate these once, outside the callback: Firestore may retry transactions.
     const ticket = `${config.ticketPrefix}·${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
     const trackingToken = crypto.randomBytes(32).toString('hex');
     return db.runTransaction(async tx => {
       const savedRequest = await tx.get(requestRef);
+      const head=await tx.get(db.doc(paths.root+'/studio/published'));
+      const publication=head.data();
+      const at=now();
+      const window=orderWindow(at,publishedDates(publication));
+      const offered=offeredProducts(eventConfig.products,publication);
+      const replayRule=savedRequest.data()?.giftRule;
+      const base=(savedRequest.exists && replayRule?.name
+        ? offeredProducts(eventConfig.products,{rosterPublished:true,rules:[replayRule]}) : offered)
+        .find(p=>p.name.trim().toLowerCase()===rawGift) ?? (savedRequest.exists?configuredProducts.get(rawGift):null);
+      if(!base && !savedRequest.exists && publication?.rosterPublished)
+        fail(409,'This gift has been removed. Please refresh and choose another gift.','gift-removed');
+      const rule=savedRequest.exists?savedRequest.data().giftRule:head.data()?.rules?.find(r=>r.id===base?.id);
+      const {details,product,customDetails,coreAirtableValues,fingerprint}=validate(base&&applyRule(base,rule?[rule]:[]));
+      const orderId=digest(window?.isTest ? `${window.trialId}:${details.email}` : details.email);
       const orderRef = db.doc(`${paths.root}/orders/${savedRequest.exists ? savedRequest.data().orderId : orderId}`);
       const existing = await tx.get(orderRef);
       if (savedRequest.exists) {
@@ -109,12 +128,12 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       const stockRef = db.doc(`${paths.root}/inventory/${plan.key}`);
       const dailyRef = db.doc(`${paths.root}/inventory/${plan.key}-${day}`);
       const [stock, dailyStock] = await Promise.all([tx.get(stockRef), tx.get(dailyRef)]);
-      const inventory = inventoryData(stock, plan.total);
+      const inventory = inventoryData(stock, plan.total,plan.published);
       const daily = dailyInventory(dailyStock, plan);
-      if (inventory.reserved >= Math.min(inventory.capacity, plan.total) || daily.reserved >= Math.min(daily.capacity, plan.daily)) fail(409, 'Today’s allocation is sold out.', 'sold-out');
+      if (remainingStock(plan,inventory,daily)===0) fail(409, 'Today’s allocation is sold out.', 'sold-out');
       const order = { ...details, ...(eventConfig.airtableTarget?{airtableTarget:eventConfig.airtableTarget,airtableGiftValue:product.airtableGiftValue||details.gift}:{}), ...(customDetails.length?{customDetails}:{}), ...(coreAirtableValues.length?{coreAirtableValues}:{}), eventDay: day, ...(window.isTest ? { isTest: true, trialId: window.trialId } : {}), reviewConfirmedAt: at, productId: product.id, ticket, trackingToken, status: 'Queued', createdAt: at, updatedAt: at, version: 0, mirrorState: 'Pending' };
       tx.create(orderRef, order);
-      tx.create(requestRef, { orderId, fingerprint });
+      tx.create(requestRef, { orderId, fingerprint, ...(rule?{giftRule:rule}:{}) });
       tx.create(db.doc(`${paths.root}/tracking/${digest(trackingToken)}`), { orderId });
       tx.set(stockRef, { ...inventory, reserved: inventory.reserved + 1 });
       tx.set(dailyRef, { ...daily, reserved: daily.reserved + 1 });
@@ -124,18 +143,21 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
 
   async function availability() {
     const db = getDb();
-    const window = orderWindow(now());
-    const day = window?.day || null;
-    const products = await Promise.all(eventConfig.products.map(async product => {
+    const head=await db.doc(paths.root+'/studio/published').get();
+    const dates=publishedDates(head.data());
+    const window=orderWindow(now(),dates);
+    const day=window?.day || null;
+    const products = await Promise.all(offeredProducts(eventConfig.products,head.data()).map(async base => {
+      const product=applyRule(base,head.data()?.rules);
       if (!day) return { id: product.id, remaining: 0 };
       const plan = stockPlan(product, window);
       const snap = await db.doc(`${paths.root}/inventory/${plan.key}`).get();
       const dailySnap = await db.doc(`${paths.root}/inventory/${plan.key}-${day}`).get();
-      const data = inventoryData(snap, plan.total);
+      const data = inventoryData(snap, plan.total,plan.published);
       const daily = dailyInventory(dailySnap, plan);
-      return { id: product.id, remaining: Math.max(0, Math.min(Math.min(data.capacity, plan.total) - data.reserved, Math.min(daily.capacity, plan.daily) - daily.reserved)) };
+      return { id: product.id, remaining: remainingStock(plan,data,daily) };
     }));
-    return { products, eventDay: day, eventClosed: !day };
+    return { products, eventDay: day, eventClosed: !day, ...(dates?{dates}: {}) };
   }
 
   return async event => {
@@ -145,16 +167,21 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     try { request = JSON.parse(event.body); } catch { return reply(400, { error: 'Invalid JSON' }); }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return reply(400, { error: 'Invalid request' });
     try {
+      const savingStudio=request.action==='save-studio';
+      if ((studioEndpoint==='staff-save' && !savingStudio) || (studioEndpoint==='guest' && savingStudio))
+        return reply(404,{error:'This action is unavailable on this endpoint.'});
       if(request.action==='save-studio'){
         await staff(event);
-        return reply(200,await saveStudio(getDb(),paths.root,request,fail));
+        return reply(200,await saveStudio(getDb(),paths.root,request,fail,eventConfig,checkStudioSchema));
       }
       if(Buffer.byteLength(event.body)>10000)return reply(400,{error:'Invalid request'});
       if(request.action==='load-studio'||request.action==='get-live-design'){
         const editing=request.action==='load-studio';
         if(editing)await staff(event);
-        const result=await loadStudio(getDb(),paths.root);
-        return reply(200,editing?result:{design:guestDesign(result.draft)});
+        const result=await loadStudio(getDb(),paths.root,!editing);
+        if(editing)return reply(200,result);
+        const rules=result.rules;
+        return reply(200,{design:guestDesign(result.draft),rosterPublished:result.rosterPublished===true,rules:(rules??[]).map(({id,name,code,fonts,detailFields})=>({id,...(name?{name}:{}),...(code?{code}:{}),fonts,detailFields:detailFields.map(({id,label,required})=>({id,label,required}))}))});
       }
       if (request.action === 'create-redemption') {
         const address = `${event.clientAddress || 'unknown'}:${digest(validation.normalisePhone(request.redemption?.phone) || 'invalid')}`;

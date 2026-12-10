@@ -3,9 +3,9 @@ import TemplateStudio from './template-studio';
 import { mirrorLabel, smsLabel, staffMessage } from './staff-copy';
 
 async function api(action, payload = {}, token) {
-  const response = await fetch('/api/redemptions', {
+  const response = await fetch(action==='save-studio'?'/api/staff/studio/save':'/api/redemptions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ action, ...payload }), signal: AbortSignal.timeout(25000),
+    body: JSON.stringify({ action, ...payload }), signal: AbortSignal.timeout(action==='save-studio'?125000:25000),
   });
   const result = await response.json();
   if (!response.ok) { const error = new Error(result.error || 'Request failed'); error.status = response.status; throw error; }
