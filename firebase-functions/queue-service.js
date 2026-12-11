@@ -18,7 +18,7 @@ const fail = (status, message, code) => { throw new ApiError(status, message, co
 const nextStatus = { Queued: 'Decorating', Decorating: 'Ready', Ready: 'Collected' };
 const receipt = order => ({ ticket: order.ticket, trackingToken: order.trackingToken, status: order.status });
 
-function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetch = fetch, checkStudioSchema, studioEndpoint, now = Date.now, eventConfig = config }) {
+function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetch = fetch, checkStudioSchema, exportAirtable, checkOrClearAirtable, studioEndpoint, now = Date.now, eventConfig = config }) {
   const configuredProducts=new Map(eventConfig.products.map(p=>[p.name.trim().toLowerCase(),p]));
   const coreDetails=approvedCoreDetails(eventConfig.coreDetails);
   const configuredDetailFields=approvedDetailFields(eventConfig.detailFields);
@@ -167,7 +167,7 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     try { request = JSON.parse(event.body); } catch { return reply(400, { error: 'Invalid JSON' }); }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return reply(400, { error: 'Invalid request' });
     try {
-      const savingStudio=request.action==='save-studio';
+      const savingStudio=request.action==='save-studio'||['staff-export-airtable','staff-check-export','staff-clear-airtable'].includes(request.action);
       if ((studioEndpoint==='staff-save' && !savingStudio) || (studioEndpoint==='guest' && savingStudio))
         return reply(404,{error:'This action is unavailable on this endpoint.'});
       if(request.action==='save-studio'){
@@ -178,6 +178,18 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       if(request.action==='load-studio'||request.action==='get-live-design'){
         const editing=request.action==='load-studio';
         if(editing)await staff(event);
+      if(['staff-check-export','staff-clear-airtable'].includes(request.action)){
+        await staff(event);
+        if(studioEndpoint!=='staff-save'||!checkOrClearAirtable) return reply(404,{error:'Clear unavailable.'});
+        const remove=request.action==='staff-clear-airtable';
+        if(remove && request.confirmed!==true)return reply(400,{error:'Confirm before clearing.'});
+        return reply(200,await checkOrClearAirtable({digest:request.digest,remove},eventConfig));
+      }
+      if(request.action==='staff-export-airtable'){
+        await staff(event);
+        if(studioEndpoint!=='staff-save'||!exportAirtable) return reply(404,{error:'Export unavailable.'});
+        return reply(200,await exportAirtable({offset:request.offset},eventConfig));
+      }
         const result=await loadStudio(getDb(),paths.root,!editing);
         if(editing)return reply(200,result);
         const rules=result.rules;

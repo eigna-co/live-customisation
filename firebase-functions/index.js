@@ -25,7 +25,7 @@ function checkPublishedSchema(rules, config, previous) {
     AIRTABLE_TOKEN:studioAirtableToken.value()
   }});
 }
-const staffSaveHandler = createQueueHandler({ ...serviceOptions, studioEndpoint: 'staff-save', checkStudioSchema:checkPublishedSchema });
+const staffSaveHandler = createQueueHandler({ ...serviceOptions, studioEndpoint: 'staff-save', checkOrClearAirtable:(request,config)=>require('./airtable-clear').checkOrClearOrders(request,config,studioAirtableToken.value()), checkStudioSchema:checkPublishedSchema, exportAirtable:(request,config)=>require('./airtable-export').exportOrdersPage(request,config,studioAirtableToken.value()) });
 
 exports.saveEventStudio = onRequest({
   region: 'asia-southeast1', timeoutSeconds: 120, memory: '256MiB', maxInstances: 2,

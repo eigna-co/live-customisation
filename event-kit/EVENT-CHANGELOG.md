@@ -51,3 +51,7 @@ For every future actionable request, record the decision and affected areas, the
 ## 8 December 2026 — Event Studio release candidate
 
 Combined the reusable editor and mapped guest questions with the October Firebase phone, stock, Airtable verification and reconciliation changes. Both browser bundles compiled. All 150 local tests passed with isolated providers, including a timeout after tote creation and mismatched answer read-back. Staging rehearsal and deployed revision verification remain pending.
+
+## 10 December 2026 - Clear Airtable orders
+
+Staff must save the latest Excel export and explicitly confirm before clearing customer rows from the configured orders table. Implemented in the review checkout with per-batch server checks and a final empty-table check. No production deletion used for testing.

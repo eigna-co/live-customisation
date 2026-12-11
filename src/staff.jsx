@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import {ordersWorkbook} from './orders-workbook.mjs';
+import ClearOrders from './clear-orders';
 import TemplateStudio from './template-studio';
 import { mirrorLabel, smsLabel, staffMessage } from './staff-copy';
 
 async function api(action, payload = {}, token) {
-  const response = await fetch(action==='save-studio'?'/api/staff/studio/save':'/api/redemptions', {
+  const response = await fetch((action==='save-studio'||['staff-export-airtable','staff-check-export','staff-clear-airtable'].includes(action))?'/api/staff/studio/save':'/api/redemptions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ action, ...payload }), signal: AbortSignal.timeout(action==='save-studio'?125000:25000),
   });
@@ -35,7 +37,7 @@ export default function StaffScreen() {
   const [lastUpdated, setLastUpdated] = useState(null);
   const [twilioBalance, setTwilioBalance] = useState(null);
   const [balanceDismissed, setBalanceDismissed] = useState(false);
-  const logout = () => { setStudio(false); sessionRef.current = null; setSession(null); setOrders([]); setProducts([]); setLoaded(false); setLastUpdated(null); setTwilioBalance(null); setBalanceDismissed(false); };
+  const logout = () => { setBackup(null); setExportMessage(''); setStudio(false); sessionRef.current = null; setSession(null); setOrders([]); setProducts([]); setLoaded(false); setLastUpdated(null); setTwilioBalance(null); setBalanceDismissed(false); };
   async function refresh(token = sessionRef.current?.token) {
     if (!token || refreshInFlight.current) return;
     refreshInFlight.current = true;
@@ -76,6 +78,53 @@ export default function StaffScreen() {
     } catch (error) { setError(staffMessage(error)); if ([401, 403].includes(error.status)) logout(); }
     finally { setBusy(false); }
   }
+  const [exporting,setExporting]=useState(false);
+  const [exportMessage,setExportMessage]=useState('');
+  const [backup,setBackup]=useState(null);
+  async function downloadOrders(){
+    const token=sessionRef.current?.token;
+    if(!token || exporting)return;
+    setExporting(true);setBackup(null);setExportMessage('');
+    try{
+      const filename='Event-orders-'+new Date().toISOString().slice(0,10)+'.xlsx';
+      const handle=window.showSaveFilePicker ? await window.showSaveFilePicker({suggestedName:filename}) : null;
+      let columns,offset;
+      const rows=new Map(), cursors=new Set();
+      do{
+        const page=await api('staff-export-airtable',{offset},token);
+        if(sessionRef.current?.token!==token)return;
+        if(!columns)columns=page.columns;
+        for(const record of page.records)rows.set(record.id,record.fields);
+        offset=page.offset;
+        if(offset){
+          if(cursors.has(offset))throw Error('Incomplete export');
+          cursors.add(offset);
+          await new Promise(resolve=>setTimeout(resolve,250));
+        }
+      }while(offset && sessionRef.current?.token===token);
+      if(sessionRef.current?.token!==token)return;
+      const blob=ordersWorkbook(columns,Array.from(rows.values()));
+      if(handle){
+        const writer=await handle.createWritable();
+        await writer.write(blob);
+        await writer.close();
+      }else{
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');
+      link.href=url;link.download='Event-orders-'+new Date().toISOString().slice(0,10)+'.xlsx';
+      document.body.appendChild(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      }
+      if(sessionRef.current?.token!==token)return;
+      setBackup({columns,records:[...rows].map(([id,fields])=>({id,fields})),blob,saved:!!handle});
+      setExportMessage('Exported '+rows.size+' Airtable orders.');
+    }catch(error){
+      if(sessionRef.current?.token===token){
+        if([401,403].includes(error.status))logout();
+        else setExportMessage('Export failed. Please retry or check Airtable access.');
+      }
+    }finally{setExporting(false);}
+  }
   const lowBalance = twilioBalance?.state === 'Low';
   const balanceAmount = Number.isFinite(twilioBalance?.balance) ? `US$${twilioBalance.balance.toFixed(2)}` : '';
   if (studio && session) return <TemplateStudio publication={studio} onPublish={(draft,revision)=>api('save-studio',{draft,revision},sessionRef.current?.token)} onBack={() => setStudio(false)} />;
@@ -88,9 +137,10 @@ export default function StaffScreen() {
       <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       <p>Use your approved event staff account.</p>
     </form> : <>
-      <div className="staff-controls"><button disabled={busy} onClick={openStudio}>Open Event Studio</button><button onClick={() => refresh()} disabled={busy}>Refresh</button><button onClick={logout}>Sign out</button>
+      <div className="staff-controls"><button disabled={busy} onClick={openStudio}>Open Event Studio</button><button onClick={() => refresh()} disabled={busy}>Refresh</button><button type="button" disabled={exporting} onClick={downloadOrders}>{exporting?'Preparing Excel…':'Download Airtable Excel'}</button><ClearOrders api={api} backup={backup} invalidate={()=>setBackup(null)} token={session.token} message={setExportMessage}/><button onClick={logout}>Sign out</button>
         <label>Show <select value={filter} onChange={event => setFilter(event.target.value)}>{['Active', 'All', 'Queued', 'Decorating', 'Ready', 'Collected'].map(value => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label>
       </div>
+      {exportMessage && <p role="status">{exportMessage}</p>}
       <p role="status">{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : 'Loading queue…'}</p>
       {twilioBalance && <p role="status">{twilioBalance.state === 'Unavailable' ? 'Twilio balance unavailable — please check the Twilio console.' : `Twilio balance: ${balanceAmount}${lowBalance ? ' — top-up recommended' : ''}. Last checked ${new Date(twilioBalance.checkedAt).toLocaleString()}.`}</p>}
       {lowBalance && !balanceDismissed && <aside role="status" aria-label="Twilio low balance notice" style={{ position: 'fixed', bottom: 16, left: 16, right: 16, maxWidth: 540, margin: '0 auto', padding: 16, background: '#FFF1F2', color: '#160850', border: '1px solid #FDA4AF', borderRadius: 16, boxShadow: '0 4px 20px #16085020', zIndex: 20 }}>
