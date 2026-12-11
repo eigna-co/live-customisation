@@ -17,7 +17,17 @@ async function notifyReady({ db, orderRef, config = settings, env = process.env,
     if (!snap.exists) return null;
     const value = snap.data();
     if (!['Ready', 'Collected'].includes(value.status) || value.smsState !== 'Pending' || value.smsAttempted) return null;
-    if (!config.enabled || !/^AC[0-9a-f]{32}$/i.test(env.TWILIO_ACCOUNT_SID || '') || !/^\+[1-9]\d{7,14}$/.test(config.from || '') || !env.TWILIO_API_KEY || !env.TWILIO_API_SECRET) {
+    const whatsapp = value.notificationChannel === 'whatsapp';
+    if (whatsapp && value.whatsappOptIn !== true) {
+      tx.update(orderRef, { smsState: 'Skipped' });
+      return null;
+    }
+    const sender = whatsapp ? env.TWILIO_WHATSAPP_FROM : config.from;
+    if (whatsapp && !/^HX[0-9a-f]{32}$/i.test(env.TWILIO_WHATSAPP_CONTENT_SID || '')) {
+      tx.update(orderRef, { smsState: 'Blocked', smsError: 'WhatsApp pickup template is not configured.' });
+      return null;
+    }
+    if (!config.enabled || !/^AC[0-9a-f]{32}$/i.test(env.TWILIO_ACCOUNT_SID || '') || !/^\+[1-9]\d{7,14}$/.test(sender || '') || !env.TWILIO_API_KEY || !env.TWILIO_API_SECRET) {
       tx.update(orderRef, { smsState: 'Blocked', smsError: 'SMS is not configured.' });
       return null;
     }
@@ -30,13 +40,18 @@ async function notifyReady({ db, orderRef, config = settings, env = process.env,
       tx.update(orderRef, { smsState: 'Blocked', smsError: 'Invalid SMS template or order reference.' });
       return null;
     }
-    if (!/^[\x20-\x7E]+$/.test(body) || body.length > 160) {
+    if (!whatsapp && (!/^[\x20-\x7E]+$/.test(body) || body.length > 160)) {
       tx.update(orderRef, { smsState: 'Blocked', smsError: 'SMS template exceeds the single-segment limit.' });
       return null;
     }
     // Durable claim BEFORE network I/O. A timeout or crash must never cause an automatic second SMS.
     tx.update(orderRef, { smsState: 'Sending', smsAttempted: true, smsAttemptedAt: now() });
-    return { ...value, body };
+    const parameters = whatsapp ? {
+      To: 'whatsapp:' + normalisePhone(value.phone), From: 'whatsapp:' + sender,
+      ContentSid: env.TWILIO_WHATSAPP_CONTENT_SID,
+      ContentVariables: JSON.stringify({ 1: value.ticket.replace('·', '-') }),
+    } : { To: value.phone, From: sender, Body: body };
+    return { parameters };
   });
   if (!order) return;
   let patch;
@@ -44,7 +59,7 @@ async function notifyReady({ db, orderRef, config = settings, env = process.env,
     const response = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`, {
       method: 'POST', redirect: 'error',
       headers: { Authorization: `Basic ${Buffer.from(`${env.TWILIO_API_KEY}:${env.TWILIO_API_SECRET}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ To: order.phone, From: config.from, Body: order.body }).toString(),
+      body: new URLSearchParams(order.parameters).toString(),
       signal: AbortSignal.timeout(10000),
     });
     const result = await response.json();

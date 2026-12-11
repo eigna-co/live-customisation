@@ -9,21 +9,18 @@ const netlifyConfig = fs.readFileSync(path.join(__dirname, '..', 'netlify.toml')
 
 test('guest copy has no draft production notes or debug success messages', () => {
   assert.doesNotMatch(source, /provisional 3\.5|not a production template|need production confirmation|Retouched product preview|no errors|No errors/);
-  assert.match(source, /Orders open \$\{EVENT\.dateLabel\}/);
+  assert.doesNotMatch(source, /Orders open \$\{EVENT\.dateLabel\}/);
+  assert.match(source, /gift\.eventClosed\s*\?\s*\(gift\.dates\s*\?\s*reason\s*:\s*'Orders are closed\.'\)/);
 });
 
 test('welcome heading keeps its lines and italic middle line for default and edited text', () => {
   const welcome = source.slice(source.indexOf('function WelcomeScreen'), source.indexOf('function DetailsScreen'));
-  const heading = welcome.match(/<GuestCopy slot="heading" fallback=[\s\S]*?\/>(?=\s*<\/h1>)/);
-  assert.ok(heading, 'Welcome screen must provide its editable heading');
-  const React = require('react');
+  assert.ok(welcome.includes('<GuestCopy slot="heading" fallback={welcomeHeading} format={formatWelcomeHeading} />'));
+  const {welcomeHeading, formatWelcomeHeading} = require('../src/welcome-heading');
   const {renderToStaticMarkup} = require('react-dom/server');
-  const {transformSync} = require('esbuild');
-  const compiled = transformSync('const heading = '+heading[0], {loader:'jsx'}).code;
-  const element = Function('React', 'GuestCopy', compiled+'\nreturn heading;')(React, ()=>null);
-  assert.equal(element.props.fallback, 'Live\ncustom\nBooth');
+  assert.equal(welcomeHeading, 'Live\ncustom\nBooth');
   for (const lines of [['Live','custom','Booth'],['Make','your','mark']]) {
-    const html = renderToStaticMarkup(element.props.format(lines.join('\n')));
+    const html = renderToStaticMarkup(formatWelcomeHeading(lines.join('\n')));
     assert.equal((html.match(/<br\s*\/?>/g)||[]).length, 2);
     assert.ok(html.startsWith(lines[0]+'<br'));
     assert.ok(html.endsWith(lines[2]));

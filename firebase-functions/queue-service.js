@@ -1,5 +1,7 @@
 const {loadStudio,saveStudio,guestDesign}=require('./live-studio');
 const {applyRule}=require('./studio-rules');
+const {exportStamp,watchExport}=require('./watch-export');
+const {liveEvent}=require('./live-event-view');
 const {publishedDates,confirmedWindow,offeredProducts,remainingStock}=require('./event-dates');
 const crypto = require('node:crypto');
 const config = require('./event-config.json');
@@ -40,7 +42,9 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     if (!Number.isSafeInteger(value.capacity) || value.capacity < 0 || !Number.isSafeInteger(value.reserved) || value.reserved < 0) fail(503, 'Stock is unavailable. Please contact the event team.');
     return usePublished?{...value,capacity}:value;
   }
-  function orderWindow(at, dates) {
+  function orderWindow(at, publication) {
+    const dates=publishedDates(publication);
+    if(publication?.resetting || publication?.studioDates===null)return null;
     if (dates) return confirmedWindow(at, dates, eventConfig.schedule.timeZone);
     const day = eventDay(at);
     if (day) return { day, isTest: false };
@@ -54,10 +58,10 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
         !Number.isFinite(end) || end <= start || end - start > 7 * 86400000 || at >= end) return null;
     return { day: `trial-${trial.id}`, isTest: true, trialId: trial.id, capacity: trial.capacity };
   }
-  function stockPlan(product, window) {
+  function stockPlan(product, window, roundId) {
     const finalDay = Math.max(...eventConfig.schedule.days);
     const rollover = !window.dayNumber && !window.isTest && product.rolloverToFinalDay === true && Number(window.day.split('-').at(-1)) === finalDay;
-    return { key: window.isTest ? `${window.day}-${product.id}` : product.id,
+    return { key: window.isTest ? `${window.day}-${product.id}` : roundId ? roundId+"-"+product.id : product.id,
       total: window.isTest ? (product.studioStock?Math.min(window.capacity,product.quantity):window.capacity) : product.quantity,
       daily: window.isTest ? (product.studioStock?Math.min(window.capacity,product.dailyQuantity):window.capacity) : rollover ? product.quantity : product.dailyQuantity,
       rollover, dayNumber:window.dayNumber, published:product.studioStock };
@@ -103,7 +107,7 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       const head=await tx.get(db.doc(paths.root+'/studio/published'));
       const publication=head.data();
       const at=now();
-      const window=orderWindow(at,publishedDates(publication));
+      const window=orderWindow(at,publication);
       const offered=offeredProducts(eventConfig.products,publication);
       const replayRule=savedRequest.data()?.giftRule;
       const base=(savedRequest.exists && replayRule?.name
@@ -113,7 +117,8 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
         fail(409,'This gift has been removed. Please refresh and choose another gift.','gift-removed');
       const rule=savedRequest.exists?savedRequest.data().giftRule:head.data()?.rules?.find(r=>r.id===base?.id);
       const {details,product,customDetails,coreAirtableValues,fingerprint}=validate(base&&applyRule(base,rule?[rule]:[]));
-      const orderId=digest(window?.isTest ? `${window.trialId}:${details.email}` : details.email);
+      const roundId=publication?.roundId;
+      const orderId=digest(roundId ? roundId+":"+details.email : window?.isTest ? `${window.trialId}:${details.email}` : details.email);
       const orderRef = db.doc(`${paths.root}/orders/${savedRequest.exists ? savedRequest.data().orderId : orderId}`);
       const existing = await tx.get(orderRef);
       if (savedRequest.exists) {
@@ -124,14 +129,15 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       if (existing.exists) fail(409, 'This email has already claimed a gift for this event.', 'duplicate-email');
       if (!window) fail(409, 'Orders are only accepted on the event dates.', 'event-closed');
       const day = window.day;
-      const plan = stockPlan(product, window);
+      const plan = stockPlan(product, window, roundId);
       const stockRef = db.doc(`${paths.root}/inventory/${plan.key}`);
       const dailyRef = db.doc(`${paths.root}/inventory/${plan.key}-${day}`);
       const [stock, dailyStock] = await Promise.all([tx.get(stockRef), tx.get(dailyRef)]);
       const inventory = inventoryData(stock, plan.total,plan.published);
       const daily = dailyInventory(dailyStock, plan);
       if (remainingStock(plan,inventory,daily)===0) fail(409, 'Today’s allocation is sold out.', 'sold-out');
-      const order = { ...details, ...(eventConfig.airtableTarget?{airtableTarget:eventConfig.airtableTarget,airtableGiftValue:product.airtableGiftValue||details.gift}:{}), ...(customDetails.length?{customDetails}:{}), ...(coreAirtableValues.length?{coreAirtableValues}:{}), eventDay: day, ...(window.isTest ? { isTest: true, trialId: window.trialId } : {}), reviewConfirmedAt: at, productId: product.id, ticket, trackingToken, status: 'Queued', createdAt: at, updatedAt: at, version: 0, mirrorState: 'Pending' };
+      const order = { ...details, ...(roundId?{roundId}:{}), ...(rule?.pendingGiftChoice?{pendingGiftChoice:rule.pendingGiftChoice}:{}), ...(eventConfig.airtableTarget?{airtableTarget:eventConfig.airtableTarget,airtableGiftValue:product.airtableGiftValue||details.gift}:{}), ...(customDetails.length?{customDetails}:{}), ...(coreAirtableValues.length?{coreAirtableValues}:{}), eventDay: day, ...(window.isTest ? { isTest: true, trialId: window.trialId } : {}), reviewConfirmedAt: at, productId: product.id, ticket, trackingToken, status: 'Queued', createdAt: at, updatedAt: at, version: 0, mirrorState: 'Pending' };
+      if(head.exists)tx.update(db.doc(paths.root+"/studio/published"),{orderSequence:(publication.orderSequence??0)+1});
       tx.create(orderRef, order);
       tx.create(requestRef, { orderId, fingerprint, ...(rule?{giftRule:rule}:{}) });
       tx.create(db.doc(`${paths.root}/tracking/${digest(trackingToken)}`), { orderId });
@@ -145,19 +151,19 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     const db = getDb();
     const head=await db.doc(paths.root+'/studio/published').get();
     const dates=publishedDates(head.data());
-    const window=orderWindow(now(),dates);
+    const window=orderWindow(now(),head.data());
     const day=window?.day || null;
     const products = await Promise.all(offeredProducts(eventConfig.products,head.data()).map(async base => {
       const product=applyRule(base,head.data()?.rules);
       if (!day) return { id: product.id, remaining: 0 };
-      const plan = stockPlan(product, window);
+      const plan = stockPlan(product, window, head.data()?.roundId);
       const snap = await db.doc(`${paths.root}/inventory/${plan.key}`).get();
       const dailySnap = await db.doc(`${paths.root}/inventory/${plan.key}-${day}`).get();
       const data = inventoryData(snap, plan.total,plan.published);
       const daily = dailyInventory(dailySnap, plan);
       return { id: product.id, remaining: remainingStock(plan,data,daily) };
     }));
-    return { products, eventDay: day, eventClosed: !day, ...(dates?{dates}: {}) };
+    return { revision:head.data()?.revision??"",products, eventDay: day, eventClosed: !day, ...(dates?{dates}: {}) };
   }
 
   return async event => {
@@ -167,7 +173,7 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
     try { request = JSON.parse(event.body); } catch { return reply(400, { error: 'Invalid JSON' }); }
     if (!request || typeof request !== 'object' || Array.isArray(request)) return reply(400, { error: 'Invalid request' });
     try {
-      const savingStudio=request.action==='save-studio'||['staff-export-airtable','staff-check-export','staff-clear-airtable'].includes(request.action);
+      const savingStudio=request.action==='save-studio'||['staff-export-airtable','staff-check-export','staff-reset-event','staff-watch-export'].includes(request.action);
       if ((studioEndpoint==='staff-save' && !savingStudio) || (studioEndpoint==='guest' && savingStudio))
         return reply(404,{error:'This action is unavailable on this endpoint.'});
       if(request.action==='save-studio'){
@@ -175,25 +181,69 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
         return reply(200,await saveStudio(getDb(),paths.root,request,fail,eventConfig,checkStudioSchema));
       }
       if(Buffer.byteLength(event.body)>10000)return reply(400,{error:'Invalid request'});
-      if(request.action==='load-studio'||request.action==='get-live-design'){
-        const editing=request.action==='load-studio';
-        if(editing)await staff(event);
-      if(['staff-check-export','staff-clear-airtable'].includes(request.action)){
+      if(request.action==='staff-watch-export'){
+        await staff(event);
+        if(studioEndpoint!=='staff-save')return reply(404,{error:'Watch unavailable.'});
+        if(typeof request.stamp!=='string'||request.stamp.length>200)return reply(400,{error:'Invalid export.'});
+        return reply(200,await watchExport(getDb().doc(paths.root+'/studio/published'),request.stamp));
+      }
+      if(['staff-check-export','staff-reset-event'].includes(request.action)){
         await staff(event);
         if(studioEndpoint!=='staff-save'||!checkOrClearAirtable) return reply(404,{error:'Clear unavailable.'});
-        const remove=request.action==='staff-clear-airtable';
+        const remove=request.action==='staff-reset-event';
         if(remove && request.confirmed!==true)return reply(400,{error:'Confirm before clearing.'});
-        return reply(200,await checkOrClearAirtable({digest:request.digest,remove},eventConfig));
+        const db=getDb(),head=db.doc(paths.root+'/studio/published');
+        const publication=(await head.get()).data();
+        if(request.stamp!==exportStamp(publication))return reply(200,{current:false});
+        if(remove){
+          if(!publication?.resetting){
+            const checked=await checkOrClearAirtable({digest:request.digest,remove:false},eventConfig);
+            if(!checked.current)return reply(200,checked);
+            const locked=await db.runTransaction(async tx=>{
+              const snap=await tx.get(head);
+              if(snap.data()?.schemaLease?.expires>Date.now())fail(409,'Wait for the current publish to finish.');
+              if(request.stamp!==exportStamp(snap.data()))return false;
+              tx.set(head,{...(snap.data()??{}),resetting:true});
+              return true;
+            });
+            if(!locked)return reply(200,{current:false});
+          }
+          const orders=await db.collection(paths.root+'/orders').get();
+          if(orders.docs.some(doc=>{
+            const row=doc.data();
+            return row.roundId===publication?.roundId &&
+              (row.mirrorState!=='Synced'||row.mirrorVerifiedVersion!==row.version);
+          }))fail(409,'Wait for all current orders to be verified in Airtable before clearing.');
+        }
+        const result=await checkOrClearAirtable({digest:request.digest,remove,reuseIds:request.reuseIds},eventConfig);
+        if(remove && result.current && result.count===0){
+          return reply(200,await db.runTransaction(async tx=>{
+            const current=(await tx.get(head)).data();
+            if(request.stamp!==exportStamp(current))return {current:false};
+            if(!current?.resetting)return {current:false};
+            for(let i=0;i<(current.parts??0);i++)tx.delete(db.doc(head.path+'/parts/'+i));
+            const roundId=crypto.randomUUID();
+            tx.set(head,{roundId,revision:roundId,reusable:result.reusable??[],parts:0,rules:[],studioDates:null,orderSequence:0});
+            return {...result,unlocked:true};
+          }));
+        }
+        return reply(200,result);
       }
       if(request.action==='staff-export-airtable'){
         await staff(event);
         if(studioEndpoint!=='staff-save'||!exportAirtable) return reply(404,{error:'Export unavailable.'});
-        return reply(200,await exportAirtable({offset:request.offset},eventConfig));
+        const publication=(await getDb().doc(paths.root+'/studio/published').get()).data();
+        return reply(200,{...await exportAirtable({offset:request.offset},eventConfig),stamp:exportStamp(publication),hasDates:!!(publication?.resetting||publication?.parts||publication?.studioDates||publication?.fixedDates)});
       }
-        const result=await loadStudio(getDb(),paths.root,!editing);
-        if(editing)return reply(200,result);
+      if(request.action==='load-studio'||request.action==='get-live-design'){
+        const editing=request.action==='load-studio';
+        if(editing)await staff(event);
+        const result=await loadStudio(getDb(),paths.root,true);
+        const eventView=liveEvent(result,eventConfig);
+        if(result.draft) result.draft={...result.draft,event:eventView};
+        if(editing)return reply(200,{revision:result.revision,draft:result.draft,event:eventView});
         const rules=result.rules;
-        return reply(200,{design:guestDesign(result.draft),rosterPublished:result.rosterPublished===true,rules:(rules??[]).map(({id,name,code,fonts,detailFields})=>({id,...(name?{name}:{}),...(code?{code}:{}),fonts,detailFields:detailFields.map(({id,label,required})=>({id,label,required}))}))});
+        return reply(200,{revision:result.revision,design:guestDesign(result.draft),dates:{start:eventView.start,end:eventView.end},rosterPublished:result.rosterPublished===true,rules:(rules??[]).map(({id,name,code,fonts,detailFields})=>({id,...(name?{name}:{}),...(code?{code}:{}),fonts,detailFields:detailFields.map(({id,label,required})=>({id,label,required}))}))});
       }
       if (request.action === 'create-redemption') {
         const address = `${event.clientAddress || 'unknown'}:${digest(validation.normalisePhone(request.redemption?.phone) || 'invalid')}`;
@@ -240,15 +290,18 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
       }
       if (request.action === 'staff-list-orders') {
         await staff(event);
-        const snap = await getDb().collection(`${paths.root}/orders`).orderBy('createdAt', 'asc').limit(200).get();
+        const roundId=(await getDb().doc(paths.root+'/studio/published').get()).data()?.roundId;
+        const collection=getDb().collection(paths.root+'/orders');
+        const snap=roundId ? await collection.where('roundId','==',roundId).get() : await collection.orderBy('createdAt','asc').limit(200).get();
+        const visibleOrders=roundId?[...snap.docs].sort((a,b)=>a.data().createdAt-b.data().createdAt):snap.docs;
         let twilioBalance = balanceSummary(null, now());
         try {
           const balance = await getDb().doc(balancePath).get();
           twilioBalance = balanceSummary(balance.exists ? balance.data() : null, now());
         } catch { /* A balance check must not prevent staff from using the queue. */ }
-        return reply(200, { orders: snap.docs.map(doc => {
+        return reply(200, { orders: visibleOrders.map(doc => {
           const { name, gift, decoration, font, ticket, status, version, createdAt, mirrorState, mirrorVerifiedVersion, mirrorVerifiedAt, smsState, smsProviderStatus, isTest } = doc.data();
-          return { id: doc.id, name, gift, decoration, font, ticket, status, version, createdAt, mirrorState, airtableVerified: mirrorState === 'Synced' && mirrorVerifiedVersion === version, mirrorVerifiedAt: mirrorVerifiedAt || null, isTest: isTest === true, smsState: smsState || 'Not queued', smsProviderStatus: smsProviderStatus || null };
+          return { id: doc.id, name, gift, decoration, font, ticket, status, version, createdAt, mirrorState, airtableVerified: mirrorState === 'Synced' && mirrorVerifiedVersion === version, mirrorVerifiedAt: mirrorVerifiedAt || null, isTest: isTest === true, notificationChannel: doc.data().notificationChannel || 'sms', smsState: smsState || 'Not queued', smsProviderStatus: smsProviderStatus || null };
         }), twilioBalance, ...await availability() });
       }
       if (request.action === 'staff-update-status') {
@@ -260,9 +313,13 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
           const snap = await tx.get(ref);
           if (!snap.exists) fail(404, 'Order not found.');
           const order = snap.data();
+          const publication=await tx.get(db.doc(paths.root+'/studio/published'));
+          if(publication.data()?.resetting)fail(409,'Event reset in progress.');
+          if(publication.data()?.roundId!==order.roundId)fail(409,'This order belongs to a previous event.');
           if (order.status === request.status) return { status: order.status, version: order.version };
           if (order.version !== request.version) fail(409, 'Another staff member updated this order. Refresh and try again.');
           if (nextStatus[order.status] !== request.status) fail(422, 'Invalid queue status change.');
+          if(publication.exists)tx.update(db.doc(paths.root+"/studio/published"),{orderSequence:(publication.data().orderSequence??0)+1});
           tx.update(ref, { status: request.status, version: order.version + 1, updatedAt: now(), mirrorState: ['Processing', 'Review'].includes(order.mirrorState) ? order.mirrorState : 'Pending', ...(request.status === 'Ready' && !order.smsState ? { smsState: 'Pending' } : {}) });
           tx.create(ref.collection('audit').doc(), { from: order.status, to: request.status, staffUid: identity.uid, at: now() });
           return { status: request.status, version: order.version + 1 };
@@ -278,6 +335,9 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
           const snap = await tx.get(ref);
           if (!snap.exists) fail(404, 'Order not found.');
           const order = snap.data();
+          const publication=await tx.get(db.doc(paths.root+'/studio/published'));
+          if(publication.data()?.resetting)fail(409,'Event reset in progress.');
+          if(publication.data()?.roundId!==order.roundId)fail(409,'This order belongs to a previous event.');
           if (!['Ready', 'Collected'].includes(order.status) || order.smsState !== 'Blocked' || order.smsAttempted) fail(409, 'Check Twilio logs. An attempted SMS cannot be automatically resent.');
           tx.update(ref, { smsState: 'Pending' });
           tx.create(ref.collection('audit').doc(), { action: 'retry-blocked-sms', staffUid: identity.uid, at: now() });
@@ -293,6 +353,8 @@ function createQueueHandler({ getDb, verifyToken, webApiKey = () => '', authFetc
           const snap = await tx.get(ref);
           if (!snap.exists) fail(404, 'Order not found.');
           const order = snap.data();
+          const publication=await tx.get(db.doc(paths.root+'/studio/published'));
+          if(publication.data()?.roundId!==order.roundId)fail(409,'This order belongs to a previous event.');
           const stale = order.mirrorState === 'Processing' && Number.isFinite(order.mirrorStartedAt) && now() - order.mirrorStartedAt > 120000;
           if (!['Error', 'Review'].includes(order.mirrorState) && !stale) fail(409, 'This order is already syncing or synced.');
           tx.update(ref, { mirrorState: 'Pending' });

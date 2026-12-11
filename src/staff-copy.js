@@ -4,6 +4,8 @@ const mirrorLabel = state => ({
 }[state] || 'Not synced yet');
 
 const smsLabel = order => {
+  if (order.smsState === 'Skipped') return 'Guest did not opt in';
+  if (order.smsState === 'Blocked' && order.notificationChannel === 'whatsapp') return 'Not sent - check WhatsApp setup';
   if (order.smsState === 'Accepted') return 'Submitted — delivery not yet confirmed';
   if (['Review', 'Sending'].includes(order.smsState)) return 'Check Twilio before resending';
   return ({ Pending: 'Waiting to send', Blocked: 'Not sent — check SMS setup' })[order.smsState] || 'Not sent yet';

@@ -10,6 +10,10 @@ function confirmedDates(start, end) {
 }
 
 function publishedDates(head) {
+  if (head?.studioDates !== undefined) {
+    if (head.studioDates === null) return null;
+    return confirmedDates(head.studioDates.start, head.studioDates.end);
+  }
   if (!head?.fixedDates) return null;
   const [start, end] = JSON.parse(head.fixedDates);
   return confirmedDates(start, end);

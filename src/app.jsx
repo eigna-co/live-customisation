@@ -1,11 +1,13 @@
 import React, { useContext, useState, useEffect, useId, useRef } from 'react';
+import {welcomeHeading, formatWelcomeHeading} from './welcome-heading';
 import {thumbnailCentre} from './image-bounds';
+import {studioGiftPhoto} from './studio-gift-photo';
 import {giftFonts} from '../firebase-functions/gift-fonts';
 import {GuestPreviewContext,GuestText as GuestCopy,GuestSection,GuestSections,useGuestCopy} from './guest-sections';
 import {EngravingPhoto} from './engraving-placement';
 import GuestLayout,{SITE_IDS,guestVariables} from './guest-layout';
 import {PublishedArtwork} from './guest-artwork';
-import {FONTS,cleanDraft,pageColour,wallpaperFor,wallpaperStyle} from './template-model';
+import {FONTS,NEUTRAL_THEME,cleanDraft,pageColour,wallpaperFor,wallpaperStyle} from './template-model';
 import siteTemplate from './published-site.json';
 import EVENT from '../firebase-functions/event-config.json';
 import { validatePersonalisation } from '../firebase-functions/personalisation';
@@ -16,6 +18,7 @@ import { withSubmissionRetry } from './submission-retry';
 import { unavailableReason } from './gift-availability';
 
 // ─────────────────────────────────────────────────────────────
+const whatsappPickup = EVENT.pickupChannel === 'whatsapp';
 const approvedCoreGuestDetails=approvedCoreDetails(EVENT.coreDetails);
 const approvedGuestDetails=publicDetailFields(EVENT.detailFields);
 const bundledSite=(()=>{
@@ -75,6 +78,7 @@ async function submitToAirtable(fields, requestId) {
       company: fields.Company,
       email: fields.Email,
       phone: fields.Phone,
+      ...(whatsappPickup && { whatsappOptIn: fields.whatsappOptIn }),
       gift: fields.Gift,
       decoration: fields.Decoration,
       font: fields.Font,
@@ -461,8 +465,10 @@ function GiftIllustration({ type, name = '', compact = false, stickerImg = null,
     document.fonts?.ready.then(fit);
     return () => { active = false; };
   }, [name, font?.css]);
-  if(product?.engravingPlacement&&name&&(product.engravingPreviewPhoto||product.photo||product.image)){
-    return <EngravingPhoto src={product.engravingPreviewPhoto||product.photo||product.image} alt={product.name+' engraving preview'} text={name} placement={product.engravingPlacement} font={font?.css}/>;
+  const previewImage = product?.engravingPreviewPhoto || product?.photo || product?.image ||
+    EVENT.products.find(item => item.id === type)?.image;
+  if (name && previewImage && !product?.stickers) {
+    return <EngravingPhoto src={previewImage} alt={product.name+' engraving preview'} text={name} placement={product.engravingPlacement} font={font?.css}/>;
   }
   if(product?.photo||product?.studioProduct||(product&&type!=='adaptor'&&!product.stickers)){
     return <div style={{position:'relative',width:'100%',height:'100%',minHeight:90,display:'grid',placeItems:'center',background:product.photoBackdrop??'transparent',overflow:'hidden'}}>
@@ -592,8 +598,7 @@ function WelcomeScreen({ onStart, eventName, venue, lineCopy, mobile }) {
           fontFamily: 'var(--display)', fontSize: 56, fontWeight: 800,
           lineHeight: 0.92, letterSpacing: -2.5, color: 'var(--fg)', textTransform: 'uppercase', margin: 0, outline: 'none',
         }}>
-          <GuestCopy slot="heading" fallback={"Live\ncustom\nBooth"} format={text=>text.split('\n').map((line,i)=>
-            <React.Fragment key={i}>{i>0&&<br/>}{i===1?<span style={{color:'var(--accent-text)',fontStyle:'italic',fontWeight:500}}>{line}</span>:line}</React.Fragment>)}/>
+          <GuestCopy slot="heading" fallback={welcomeHeading} format={formatWelcomeHeading} />
         </h1>
         <div style={{
           marginTop: 16, fontFamily: 'var(--mono)', fontSize: 10,
@@ -696,6 +701,11 @@ function DetailsScreen({ data, setData, onNext, onBack, mobile, detailFields=[],
         />
         {detailFields.map(f=><Field key={f.id} name={'detail-'+f.id} label={f.label} optional={!f.required} maxLength={MAX_VALUE}
           value={data.customDetails?.[f.id]??''} onChange={value=>setData({...data,customDetails:{...data.customDetails,[f.id]:value}})}/>)}
+        {whatsappPickup && <label>
+          <input type="checkbox" checked={data.whatsappOptIn === true}
+            onChange={event => setData({ ...data, whatsappOptIn: event.target.checked })} />
+          Send me a WhatsApp message from The Gift Expert when my gift is ready.
+        </label>}
         <ConsentRow />
       </GuestSection>
       <GuestSection id="details-actions" label="Details buttons"><StepNavigation onBack={onBack} onNext={onNext} nextDisabled={!valid} /></GuestSection></GuestSections>
@@ -703,8 +713,16 @@ function DetailsScreen({ data, setData, onNext, onBack, mobile, detailFields=[],
   );
 }
 
+function readGuestTweaks() {
+    try {
+      const saved = localStorage.getItem(`lc.tweaks.${EVENT.id}.official-v1`);
+      return saved ? { ...TWEAK_DEFAULTS, ...JSON.parse(saved) } : TWEAK_DEFAULTS;
+    } catch { return TWEAK_DEFAULTS; }
+ }
+
 function GiftCard({ gift, selected, onSelect, showInventory }) {
   const view=useContext(GuestPreviewContext);
+  const cardPhoto = gift.photo || gift.image || EVENT.products.find(product => product.id === gift.id)?.image;
   const out = gift.remaining === 0;
   const unknown = !Number.isSafeInteger(gift.remaining);
   const [attempted, setAttempted] = useState(false);
@@ -729,7 +747,9 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
     >
       <div style={{ display: 'flex', alignItems: 'stretch', overflow: 'hidden', borderRadius: 16 }}>
         <div style={{ width: 120, height: 100, alignSelf: 'center', flexShrink: 0, background: gift.id === 'card' ? '#fff' : 'var(--surface-2)', padding: gift.id === 'card' ? 14 : 0, boxSizing: 'border-box' }}>
-          <GiftIllustration type={gift.id} product={gift} />
+          {cardPhoto ? <div style={{width:'100%',height:'100%',overflow:'hidden',background:gift.photoBackdrop}}>
+            <GiftThumbnail src={cardPhoto} alt={gift.name} fit={gift.imageFit}/>
+          </div> : <GiftIllustration type={gift.id} product={gift} />}
         </div>
         <div style={{ flex: 1, padding: '14px 16px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
@@ -747,7 +767,7 @@ function GiftCard({ gift, selected, onSelect, showInventory }) {
               fontFamily: 'var(--mono)', fontSize: 9, letterSpacing: 1.2, textTransform: 'uppercase',
               color: out ? '#ff4d4d' : 'var(--fg-dim)', marginTop: 6,
             }}>
-              {gift.eventClosed ? (gift.dates?reason:`Orders open ${EVENT.dateLabel}`) : unknown ? 'Checking stock…' : out ? 'Sold out' : `${gift.remaining} available`}
+              {gift.eventClosed ? (gift.dates?reason:'Orders are closed.') : unknown ? 'Checking stock…' : out ? 'Sold out' : `${gift.remaining} available`}
             </div>
           )}
         </div>
@@ -862,13 +882,17 @@ function PersonaliseScreen({ gift, personalisation, setPersonalisation, fontId, 
           background: 'var(--surface-2)', borderRadius: 18, aspectRatio: '5/4',
           marginBottom: 22, position: 'relative', overflow: 'hidden',
         }}>
-          <GiftIllustration
-            type={gift.id}
-            product={gift}
-            name={isSticker ? '' : (personalisation || gift.samplePlaceholder)}
-            stickerImg={selectedSticker?.img || null}
-            font={selectedFont}
-          />
+          {!isSticker && (gift.photo || gift.engravingPreviewPhoto || gift.image || EVENT.products.find(item => item.id === gift.id)?.image)
+            ? <EngravingPhoto
+                src={gift.photo || gift.engravingPreviewPhoto || gift.image || EVENT.products.find(item => item.id === gift.id)?.image}
+                alt={gift.name+' engraving preview'}
+                text={personalisation || gift.samplePlaceholder || ''}
+                placement={gift.engravingPlacement}
+                font={selectedFont?.css}
+              />
+            : <GiftIllustration type={gift.id} product={gift}
+                name={isSticker ? '' : (personalisation || gift.samplePlaceholder)}
+                stickerImg={selectedSticker?.img || null} font={selectedFont}/>}
         </GuestSection>
 
         <GuestSection id="decoration-fields" label="Personalisation field">{isSticker ? (
@@ -1019,7 +1043,7 @@ function DoneScreen({ onRestart, data, gift, personalisation, mobile }) {
           </span>
         </h1>
         <div style={{ fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 12 }}>
-          <GuestCopy slot="done-note" fallback="Your {gift} order is saved. We’ll send you an SMS when it’s ready to collect at the booth." values={{gift:gift.name}}>Your <b style={{ color: 'var(--fg)' }}>{gift.name}</b> order is saved. We’ll send you an SMS when it’s ready to collect at the booth.</GuestCopy>
+          {whatsappPickup ? (data.whatsappOptIn ? 'Your pickup notification will arrive on WhatsApp.' : 'Your order is saved. Check your collection ticket for updates.') : <GuestCopy slot="done-note" fallback="Your {gift} order is saved. We’ll send you an SMS when it’s ready to collect at the booth." values={{gift:gift.name}}>Your <b style={{ color: 'var(--fg)' }}>{gift.name}</b> order is saved. We’ll send you an SMS when it’s ready to collect at the booth.</GuestCopy>}
         </div>
         </GuestSection><GuestSection id="done-promo" label="Social and contact card" optional><div style={{ fontFamily: 'var(--body)', fontSize: 15, color: 'var(--fg-dim)', lineHeight: 1.5, marginBottom: 30 }}>
           <GuestCopy slot="social-note">Thank you for joining us.</GuestCopy>
@@ -1147,19 +1171,33 @@ export default function App() {
   const [dates,setDates]=useState(null);
   const [giftRules,setGiftRules]=useState([]);
   const [activeSite,setActiveSite]=useState(bundledSite);
+  const [designStatus,setDesignStatus]=useState('loading');
+  const [publishedRevision,setPublishedRevision]=useState(null);
+  const loadedRevision=useRef(null);
   useEffect(()=>{
     const controller=new AbortController();
-    fetch('/api/redemptions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get-live-design'}),signal:controller.signal})
-      .then(async r=>{if(r.ok){const {design,rules,rosterPublished}=await r.json();if(design&&!controller.signal.aborted){setActiveSite(cleanDraft(design));setGiftRules(rules??[]);setPublishedRoster(rosterPublished===true);}}})
-      .catch(()=>{});
-    return ()=>controller.abort();
-  },[]);
-  const [tweaks, setTweaksState] = useState(() => {
-    try {
-      const saved = localStorage.getItem(`lc.tweaks.${EVENT.id}.official-v1`);
-      return saved ? { ...TWEAK_DEFAULTS, ...JSON.parse(saved) } : TWEAK_DEFAULTS;
-    } catch { return TWEAK_DEFAULTS; }
-  });
+    const timer=setTimeout(()=>controller.abort(),25000);
+    let mounted=true;
+    async function loadDesign(){
+      try{
+        const response=await fetch('/api/redemptions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'get-live-design'}),signal:controller.signal});
+        if(!response.ok)throw Error('Design unavailable');
+        const {design,rules,rosterPublished,dates,revision}=await response.json();
+        const site=design?cleanDraft(design):bundledSite;
+        if(!mounted)return;
+        setActiveSite(site&&dates?{...site,event:{...site.event,...dates}}:site);
+        setGiftRules(rules??[]);
+        loadedRevision.current=revision??'';
+        setPublishedRoster(rosterPublished===true);
+        setDesignStatus('ready');
+      }catch{
+        if(mounted)setDesignStatus('error');
+      }finally{clearTimeout(timer);}
+    }
+    if(publishedRevision===null || publishedRevision!==loadedRevision.current)loadDesign();
+    return ()=>{mounted=false;clearTimeout(timer);controller.abort();};
+  },[publishedRevision]);
+  const [tweaks, setTweaksState] = useState(readGuestTweaks);
   const setTweak = (patch) => {
     const next = { ...tweaks, ...patch };
     setTweaksState(next);
@@ -1227,6 +1265,7 @@ export default function App() {
       setInventory(Object.fromEntries(result.products.map(product => [product.id, product.remaining])));
       setEventClosed(result.eventClosed === true);
       setDates(result.dates??null);
+      setPublishedRevision(result.revision??'');
       setInventoryError('');
     } catch {
       setInventory({});
@@ -1248,7 +1287,7 @@ export default function App() {
     const gift=rule?{...base,detailFields:rule.detailFields,personalisation:{...base.personalisation,fonts:rule.fonts}}:base;
     const variants=activeSite?.event.variants??[];
     const d=variants.find(v=>v.id===gift.id)||variants.find(v=>v.name.trim().toLowerCase()===gift.name.trim().toLowerCase());
-    const presentation=d?{photo:d.photo||gift.image,engravingPreviewPhoto:d.photo||gift.engravingPreviewPhoto,
+    const presentation=d?{colour:d.colour??gift.colour,method:d.method??gift.method,photo:d.photo||gift.image,engravingPreviewPhoto:d.photo||gift.engravingPreviewPhoto,
       photoBackdrop:d.photoBackdrop,imageFit:d.imageFit,engravingPlacement:d.engravingPlacement??gift.engravingPlacement,
       blurb:d.description||gift.blurb,inputLabel:d.inputLabel||gift.inputLabel,inputPlaceholder:d.inputPlaceholder||gift.inputPlaceholder}:{};
     return {...gift,...presentation,remaining:inventory[gift.id],eventClosed,dates};
@@ -1306,6 +1345,7 @@ export default function App() {
         Company:    data.company,
         Email:      data.email,
         Phone:      data.phone,
+        ...(whatsappPickup && { whatsappOptIn: data.whatsappOptIn === true }),
         Gift:       selectedGift.name.toLowerCase(),
         Decoration: validated.decoration,
         Font: fontId,
@@ -1360,13 +1400,20 @@ export default function App() {
   const designedPage=activeSite?.pages.find(p=>p.id===SITE_IDS[step]);
   const hasArt=!!designedPage?.useDesign;
   const hasAction=designedPage?.layers.some(l=>l.id==='button-copy'&&l.kind==='text'&&l.text.trim());
-  const publishedTheme=activeSite?.guestTheme;
+  const publishedTheme=activeSite?.guestTheme ?? NEUTRAL_THEME;
   const pageWallpaper=activeSite?wallpaperFor(activeSite,designedPage):null;
   const showPips = step >= 1 && step <= 3;
 
   const label = `0${step+1} ${['Welcome','Details','Gift','Personalise','Ticket','Done'][step]}`;
   const pips = showPips ? <div style={{ paddingBottom: isPhone ? 16 : 24 }}><ProgressPips step={step} total={4} /></div>
                         : <div style={{ height: isPhone ? 16 : 24, flexShrink: 0 }} />;
+  if(designStatus==='loading')return <main role="status">Loading event…</main>;
+  if(designStatus==='error')return <main role="alert">The event could not be loaded. <button onClick={()=>window.location.reload()}>Retry</button></main>;
+  if(step<4 && publishedRevision===null){
+    if(inventoryError)return <main role="alert">{inventoryError} <button onClick={refreshInventory}>Retry</button></main>;
+    return <main role="status">Checking event availability…</main>;
+  }
+  if(step<4 && eventClosed && !dates)return <main><h1>Gift claims are closed</h1><p>There is no event open for claims right now.</p></main>;
   const panels = <TweaksPanel tweaks={tweaks} setTweak={setTweak} visible={tweaksVisible} />;
 
   return (
@@ -1401,12 +1448,14 @@ export default function App() {
 // A colour-only preview using the actual customer screen components.
 // Never mount App here: it polls live stock and can submit real redemptions.
 export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,renderDesign,designHasAction,copy,onCopy,selectedCopy,selectedSection,onCopyBox,onBackdrop,wallpaper,backgroundOverride,copyStyles,sections,sectionOrder,onSection,onGift,studioReview=false,detailFields=[],coreDetails={},productId,onProductChange}) {
-  const toGift=p=>({...p,detailFields:(p.detailFields??[]).filter(f=>f.label.trim()),studioProduct:true,remaining:Math.min(p.daily,p.total),eventClosed:false,
-    blurb:[p.description,p.method].filter(Boolean).join(' · '),samplePlaceholder:'Alex',
+  const toGift=p=>({...p,photo:studioGiftPhoto(p,photo),detailFields:(p.detailFields??[]).filter(f=>f.label.trim()),studioProduct:true,remaining:Math.min(p.daily,p.total),eventClosed:false,
+    blurb:p.description||INITIAL_GIFTS.find(product=>product.id===p.id)?.blurb||'',samplePlaceholder:'Alex',
     personalisation:{preserveCase:true,fonts:giftFonts(p,INITIAL_GIFTS)}});
   const gifts=event.variants.filter(p=>p.name.trim()).map(toGift);
   const gift=gifts.find(p=>p.id===productId)??gifts[0]??toGift({id:'unconfigured',name:'Event gift',total:0,colour:'#343B3A'});
+  const [previewSelection,setPreviewSelection]=useState(null);
   const selectProduct=id=>{
+    setPreviewSelection(id);
     if(id!==gift.id){
       setPersonalisation('Alex');
       setData(prev=>({...prev,customDetails:Object.fromEntries(detailFields.map(f=>[f.id,prev.customDetails?.[f.id]??'']))}));
@@ -1424,7 +1473,7 @@ export function GuestSitePreview({step,onStep,theme,event,photo,mobile=true,rend
   const screens=[
     <WelcomeScreen mobile={mobile} eventName={eventName} lineCopy="Personalise your event gift, then collect it at the booth." onStart={()=>onStep(1)}/>,
     <DetailsScreen {...common} coreDetails={coreDetails} detailFields={detailFields} setData={setData} onNext={()=>onStep(2)} onBack={()=>onStep(0)}/>,
-    <GiftPickerScreen {...common} gifts={gifts} selected={gift.id} setSelected={selectProduct} showInventory inventoryError={gifts.length?'':'Add a product in Event setup to preview this page.'} onNext={()=>onStep(3)} onBack={()=>onStep(1)}/>,
+    <GiftPickerScreen {...common} gifts={gifts} selected={previewSelection===gift.id?gift.id:null} setSelected={selectProduct} showInventory={readGuestTweaks().showInventory} inventoryError={gifts.length?'':'Add a product in Event setup to preview this page.'} onNext={()=>onStep(3)} onBack={()=>onStep(1)}/>,
     <PersonaliseScreen {...common} setData={setData} detailFields={detailFields} studioReview={studioReview} setPersonalisation={setPersonalisation} setFontId={setFontId} onNext={()=>onStep(4)} onBack={()=>onStep(2)}/>,
     <TicketScreen {...common} ticket="SAMPLE-EV-024" onCollect={()=>onStep(5)}/>,
     <DoneScreen {...common} onRestart={()=>onStep(0)}/>,

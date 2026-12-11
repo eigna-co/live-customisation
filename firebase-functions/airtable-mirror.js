@@ -61,7 +61,8 @@ async function syncOrder({ db, orderRef, fetchImpl = fetch, env = process.env, s
       await orderRef.update({ mirrorCreateAttempted: true });
       createStarted = true;
       stage = 'create';
-      const typecast=order.airtableTarget?.giftMode==='singleSelect'&&order.airtableTarget.pendingGiftChoices?.includes(order.airtableGiftValue);
+      const typecast=(typeof order.pendingGiftChoice==='string' && order.pendingGiftChoice===fields.Gift) ||
+        order.airtableTarget?.giftMode==='singleSelect'&&order.airtableTarget.pendingGiftChoices?.includes(order.airtableGiftValue);
       const created = await request(url, { method: 'POST', body: JSON.stringify({ fields,...(typecast?{typecast:true}:{}) }) });
       if (typeof created.id !== 'string') throw new Error('Missing record reference');
       recordId = created.id;

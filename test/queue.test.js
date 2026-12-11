@@ -21,6 +21,73 @@ function setup({ at = Date.parse('2026-10-20T02:00:00Z'), configOverride = event
   let phoneCounter = 1000000;
   return { db, call, setTime: value => { at = Date.parse(value); }, create: (email, requestId = randomUUID()) => call('create-redemption', { requestId, redemption: { ...details(email), phone: email ? `+659${String(phoneCounter++).padStart(7, '0')}` : '+6591234567' } }) };
 }
+test('legacy designs keep their presentation and show checkout dates and products in both views', async()=>{
+  const {db,call,setTime,create}=setup();
+  const draft={version:2,pages:[{id:'welcome',copy:{description:'Welcome to the rehearsal'}}],
+    event:{start:'',end:'',variants:[{id:'sample',name:'Sample gift',daily:1,total:1}]}};
+  const saved=await call('save-studio',{draft,revision:''},'allowed');
+  assert.equal(saved.httpStatus,200);
+  const head=db.rows.get(paths.root+'/studio/published');
+  delete head.rosterPublished;
+  delete head.studioDates;
+  head.rules=[];
+  const staff=await call('load-studio',{},'allowed');
+  const guest=await call('get-live-design');
+  assert.equal(staff.revision,saved.revision);
+  assert.equal(staff.draft.event.start,'2026-10-20');
+  assert.equal(guest.design.event.end,'2026-10-21');
+  assert.deepEqual(staff.draft.event.variants.map(v=>v.name),['Travel Adaptor']);
+  assert.deepEqual(guest.design.event.variants.map(v=>v.id),(await call('get-availability')).products.map(p=>p.id));
+  assert.deepEqual(guest.design.pages,draft.pages);
+  const edited=staff.draft;
+  edited.event.start='2026-12-10';edited.event.end='2026-12-11';
+  edited.event.dateFixed=false;
+  edited.pages[0].copy.description='Collect your personalised gift';
+  edited.event.variants[0].description='New adaptor description';
+  const res=await call('save-studio',{revision:saved.revision,draft:edited},'allowed');
+  assert.equal(res.httpStatus,200);
+  const published=(await call('get-live-design')).design;
+  assert.deepEqual(published.pages,edited.pages);
+  assert.equal(published.event.start,edited.event.start);
+  assert.equal(published.event.variants[0].description,edited.event.variants[0].description);
+  assert.equal((await call('get-availability')).eventClosed,true);
+  setTime('2026-12-10T02:00:00Z');
+  const receipt=await create('studio-view@example.test');
+  assert.equal(receipt.httpStatus,201);
+  const order=[...db.rows.entries()].find(([path])=>path.includes('/orders/'))[1];
+  const fields=require('../firebase-functions/airtable-mirror').expectedFields(order);
+  assert.equal(published.event.variants[0].name,'Travel Adaptor');
+  assert.equal(fields.Gift,published.event.variants[0].name.toLowerCase());
+  assert.equal(fields.Ticket,receipt.ticket);
+  assert.equal(order.eventDay,published.event.start);
+  assert.equal(order.isTest,undefined);
+});
+
+test('unlocked Studio dates can change, invalid edits preserve the publication, and clearing dates closes checkout',async()=>{
+  const {call,setTime}=setup();
+  const gift={id:'tote',name:'Canvas Tote',daily:2,total:4};
+  const draft={version:2,pages:[{id:'welcome'}],event:{variants:[gift],start:'2027-01-01',end:'2027-01-02'}};
+  const save=revision=>call('save-studio',{draft,revision},'allowed');
+  const first=await save('');
+  assert.equal(first.httpStatus,200);
+  draft.event.end='2026-12-31';
+  assert.equal((await save(first.revision)).httpStatus,422);
+  assert.equal((await call('get-live-design')).design.event.end,'2027-01-02');
+  draft.event.start='2027-02-01';draft.event.end='2027-02-02';
+  const second=await save(first.revision);
+  assert.equal(second.httpStatus,200);
+  assert.deepEqual((await call('get-availability')).dates,{start:draft.event.start,end:draft.event.end});
+  assert.equal((await call('load-studio',{},'allowed')).draft.event.dateFixed,false);
+  assert.equal((await call('get-live-design')).design.event.variants[0].name,'Canvas Tote');
+  draft.event.start='';draft.event.end='';
+  assert.equal((await save(second.revision)).httpStatus,200);
+  setTime('2026-10-09T04:00:00Z');
+  assert.equal((await call('get-availability')).eventClosed,true);
+  assert.equal((await call('get-live-design')).design.event.start,'');
+  const order=await call('create-redemption',{requestId:randomUUID(),redemption:{...details(),gift:'Canvas Tote'}});
+  assert.equal(order.code,'event-closed');
+});
+
 test('simultaneous last-unit submissions produce one order and one reservation', async () => {
   const { db, create } = setup();
   db.rows.set(`${paths.root}/inventory/adaptor`, { capacity: 1, reserved: 0 });

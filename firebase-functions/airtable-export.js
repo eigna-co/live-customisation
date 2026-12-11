@@ -15,7 +15,7 @@ async function exportOrdersPage({offset}, config, token, send = fetch) {
   let columns;
   if (!offset) {
     const schema = await read('https://api.airtable.com/v0/meta/bases/'+encodeURIComponent(base)+'/tables');
-    columns = schema.tables.find(item => item.id === table)?.fields.map(field => ({id:field.id,name:field.name,type:field.type}));
+    columns = schema.tables.find(item => item.id === table)?.fields.map(field => ({id:field.id,name:field.name,type:field.type,...(/^\[event-studio:[^\]]+\]$/.test(field.description??'')?{studioQuestion:true}:{})}));
     if (!columns?.length) throw Error('Unable to read the orders table columns.');
   }
   const url = new URL('https://api.airtable.com/v0/'+encodeURIComponent(base)+'/'+encodeURIComponent(table));

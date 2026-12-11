@@ -1,7 +1,7 @@
 const {exportOrdersPage} = require('./airtable-export');
 const settings = require('./integration-config.json').airtable;
 
-async function checkOrClearOrders({digest, remove}, config, token, send = fetch) {
+async function checkOrClearOrders({digest, remove, reuseIds}, config, token, send = fetch) {
   if (!/^[a-f0-9]{64}$/.test(digest)) return {current:false};
   const {snapshotDigest} = await import('./orders-snapshot.mjs');
   let offset, columns;
@@ -18,6 +18,10 @@ async function checkOrClearOrders({digest, remove}, config, token, send = fetch)
     cursors.add(offset);
   } while (offset);
   if (digest !== await snapshotDigest(columns, records.values())) return {current:false};
+  if (remove && !records.size && Array.isArray(reuseIds)) {
+    const reusable=columns.filter(col=>col.studioQuestion && reuseIds.includes(col.id)).map(({id,name})=>({id,name}));
+    return {current:true,count:0,reusable};
+  }
   if (!remove || !records.size) return {current:true,count:records.size};
   // Delete only reviewed IDs. A later insertion can never join this batch.
   const ids = [...records.keys()].sort().slice(0,10);

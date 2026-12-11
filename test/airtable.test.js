@@ -21,8 +21,12 @@ function jsonResponse(body, ok = true) {
   return { ok, json: async () => body };
 }
 
+test.describe('Airtable redemption handler', () => {
+const keys = ['AIRTABLE_TOKEN', 'AIRTABLE_BASE', 'AIRTABLE_TABLE'];
+let originalEnv;
 let originalFetch;
 test.beforeEach(() => {
+  originalEnv = keys.map(key => process.env[key]);
   originalFetch = Object.getOwnPropertyDescriptor(global, 'fetch');
   _test.resetRateLimit();
   process.env.AIRTABLE_TOKEN = 'test-token';
@@ -31,6 +35,10 @@ test.beforeEach(() => {
 });
 
 test.afterEach(() => {
+  keys.forEach((key, index) => {
+    if (originalEnv[index] === undefined) delete process.env[key];
+    else process.env[key] = originalEnv[index];
+  });
   if (originalFetch) Object.defineProperty(global, 'fetch', originalFetch);
   else delete global.fetch;
 });
@@ -156,4 +164,6 @@ test('returns a safe error when Airtable is unavailable', async () => {
   const response = await handler(event({ action: 'create-redemption', redemption: VALID_REDEMPTION }));
   assert.equal(response.statusCode, 502);
   assert.deepEqual(JSON.parse(response.body), { error: 'Airtable is unavailable' });
+});
+
 });

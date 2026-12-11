@@ -104,10 +104,22 @@ function fittingTextSize(layer) {
   }finally{probe.remove()}
 }
 
+function singaporeDate(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-SG', {
+    timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(now);
+  const part = type => parts.find(item => item.type === type).value;
+  return [part('year'), part('month'), part('day')].join('-');
+}
+
 export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,publication,onPublish}) {
-  const [draft,setDraft]=useState(()=>publication?.draft?cleanDraft(publication.draft,otherPages):initial(!!onPublish)), draftRef=useRef(draft);
+  const [draft,setDraft]=useState(()=>{
+    if(publication?.draft)return cleanDraft(publication.draft,otherPages);
+    const base=initial(!!onPublish);
+    return publication?.event?cleanDraft({...base,event:{...base.event,...publication.event}},otherPages):base;
+  }), draftRef=useRef(draft);
   const [pageId,setPageId]=useState(draft.pages[0].id),[selected,select]=useState(null),[preview,setPreview]=useState(false);
-  const [website,setWebsite]=useState(startInWebsite),[siteStep,setSiteStep]=useState(0),[desktop,setDesktop]=useState(false);
+  const [website,setWebsite]=useState(startInWebsite),[siteStep,setSiteStep]=useState(0),[desktop,setDesktop]=useState(()=>window.innerWidth>600);
   const [native,setNative]=useState(null),[part,setPart]=useState(null),[review,setReview]=useState(false);
   const [giftEdit,setGiftEdit]=useState(null);
   const inspector=useRef(null),sectionFile=useRef(null),sectionTarget=useRef(null);
@@ -237,8 +249,19 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
     }catch(err){setMessage(err.message);}
   }
   const setTheme=fields=>edit(d=>({...d,guestTheme:cleanTheme({...d.guestTheme,...fields})}));
+  const dateInputs=useRef({});
+  const readDates=()=>Object.fromEntries(['start','end'].map(field=>[
+    field,dateInputs.current[field]?.value ?? draftRef.current.event[field]
+  ]));
+  const recordDate=e=>{
+    const {name,value}=e.currentTarget;
+    if(!locked && draftRef.current.event[name]!==value)eventChange({[name]:value});
+  };
   const eventChange=fields=>edit(d=>({...d,event:{...d.event,...fields}}));
-  const updateGift=(id,fields)=>eventChange({variants:draftRef.current.event.variants.map(v=>v.id===id?{...v,...fields}:v)});
+  const updateGift=(id,fields)=>{
+    setProductId(id);
+    eventChange({variants:draftRef.current.event.variants.map(v=>v.id===id?{...v,...fields}:v)});
+  };
   const addGift=()=>{
     const variants=draftRef.current.event.variants;
     if(variants.length>=30)return null;
@@ -299,6 +322,16 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
     if(pendingSave.current)return false;
     finishInline();
     try{
+      if(!locked && dateInputs.current.start && dateInputs.current.end){
+        const dates=readDates(),current=draftRef.current.event;
+        if(dates.start!==current.start || dates.end!==current.end)eventChange(dates);
+      }
+      const event=draftRef.current.event, previousEvent=JSON.parse(saved).event;
+      const today=singaporeDate();
+      if(['start','end'].some(field=>event[field] && event[field]!==previousEvent[field] && event[field]<today)){
+        setMessage('Choose today or a future date for the changed event date.');
+        return false;
+      }
       const snapshot=JSON.stringify(draftRef.current);
       if(onPublish){
         pendingSave.current=true;setSaving(true);
@@ -312,7 +345,9 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
       setSaved(snapshot);
       return snapshot===JSON.stringify(draftRef.current);
     }catch(error){
-      setMessage(onPublish?(error.message||'Live save failed. Please retry.'):'Could not save in this browser. Export your template from Settings to keep a copy.');
+      const message = onPublish ? (error.message || 'Live save failed. Please retry.') : 'Could not save in this browser. Export your template from Settings to keep a copy.';
+      setMessage(message);
+      if (onPublish && error.status === 422) window.alert(message);
       return false;
     }finally{pendingSave.current=false;setSaving(false);}
   }
@@ -560,9 +595,12 @@ export default function TemplateStudio({onBack,photo=PHOTO,startInWebsite=false,
 </>}
       {panel==='Event setup'&&<>          <h2>Availability</h2>
           <label>Event name<input value={draft.event.name} onChange={e=>eventChange({name:e.target.value.slice(0,100)})}/></label>
-          <div className="ts-fields"><label>Start date<input disabled={locked} type="date" value={draft.event.start} onChange={e=>eventChange({start:e.target.value})}/></label><label>End date<input disabled={locked} type="date" value={draft.event.end} onChange={e=>eventChange({end:e.target.value})}/></label></div>
-          {onPublish&&<label><input type="checkbox" checked={locked||draft.event.dateFixed===true} disabled={locked||!draft.event.start||!draft.event.end} onChange={e=>eventChange({dateFixed:e.target.checked})}/> Fix event dates and lock the gift list on Save</label>}
-          <label className="ts-check"><input type="checkbox" checked={draft.event.enabled} onChange={e=>eventChange({enabled:e.target.checked})}/> Available in template</label>
+          <div className="ts-fields">{[['start','Start date'],['end','End date']].map(([field,label])=>
+            <label key={field}>{label}<input type="date" disabled={locked} name={field} min={singaporeDate()}
+              onFocus={e=>{e.currentTarget.min=singaporeDate()}}
+              ref={node=>{dateInputs.current[field]=node}} value={draft.event[field]}
+              onInput={recordDate} onChange={recordDate}/></label>)}</div>
+          {onPublish&&<label><input type="checkbox" checked={locked||draft.event.dateFixed===true} disabled={locked||!draft.event.start||!draft.event.end} onChange={e=>eventChange({...readDates(),dateFixed:e.target.checked})}/> Fix event dates and lock the gift list on Save{draft.event.start && draft.event.end ? ' ('+draft.event.start+' to '+draft.event.end+')' : ''}</label>}
           <h2>Event products</h2><p>Manage the available gifts and stock in the table.</p>
           <button onClick={manageGifts}>Manage gifts</button>
           {!!issues.length&&<ul className="ts-issues">{issues.map(x=><li key={x}>{x}</li>)}</ul>}

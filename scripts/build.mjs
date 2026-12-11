@@ -1,14 +1,3 @@
-import { build } from 'esbuild';
+import { buildGuestBundle } from './build-guest-bundle.mjs';
 
-await build({
-  entryPoints: ['src/main.jsx'],
-  outfile: 'app.js',
-  bundle: true,
-  loader: { '.css': 'text' },
-  minify: true,
-  sourcemap: false,
-  legalComments: 'none',
-  define: {
-    'process.env.NODE_ENV': '"production"',
-  },
-});
+buildGuestBundle('app.js');

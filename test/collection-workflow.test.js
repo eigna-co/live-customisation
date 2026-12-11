@@ -8,7 +8,7 @@ const { notifyReady } = require('../firebase-functions/sms-notification');
 const { _test } = require('../firebase-functions/redemption');
 const liveSms = require('../firebase-functions/integration-config.json').sms;
 
-async function rehearsal({ enabled = true, uncertain = false } = {}) {
+async function rehearsal({ enabled = true, uncertain = false, whatsappOptIn } = {}) {
   _test.resetRateLimit();
   const db = fakeDb();
   const handler = createQueueHandler({ getDb: () => db,
@@ -25,14 +25,14 @@ async function rehearsal({ enabled = true, uncertain = false } = {}) {
   };
   const receipt = await call('create-redemption', { requestId: randomUUID(), reviewConfirmed: true,
     redemption: { name: 'Test Guest', company: 'Example', email: 'rehearsal@example.test',
-      phone: '+6591234567', gift: 'Travel Adaptor', decoration: 'Catherine', font: 'times-new-roman' },
+      whatsappOptIn, phone: '+6591234567', gift: 'Travel Adaptor', decoration: 'Catherine', font: 'times-new-roman' },
   });
   assert.equal(receipt.httpStatus, 201);
   const orderId = digest('rehearsal@example.test');
   const orderRef = db.doc(`${paths.root}/orders/${orderId}`);
   const messages = [];
   const runWorker = () => notifyReady({ db, orderRef, config: { ...liveSms, enabled },
-    env: { TWILIO_ACCOUNT_SID: `AC${'1'.repeat(32)}`, TWILIO_API_KEY: `SK${'2'.repeat(32)}`, TWILIO_API_SECRET: 'fake-only' },
+    env: { TWILIO_ACCOUNT_SID: `AC${'1'.repeat(32)}`, TWILIO_API_KEY: `SK${'2'.repeat(32)}`, TWILIO_API_SECRET: 'fake-only', TWILIO_WHATSAPP_FROM: '+15551234567', TWILIO_WHATSAPP_CONTENT_SID: 'HX' + '4'.repeat(32) },
     fetchImpl: async (_url, options) => {
       messages.push(new URLSearchParams(options.body));
       if (uncertain) throw new Error('Simulated lost response');
@@ -92,4 +92,25 @@ test('unauthenticated status change cannot schedule a notification', async () =>
   await s.runWorker();
   assert.equal(s.messages.length, 0);
   assert.equal((await s.track()).status, 'Queued');
+});
+
+test('WhatsApp guest preference survives checkout, Ready and collection', async t => {
+  const config = require('../firebase-functions/event-config.json');
+  const previous = config.pickupChannel;
+  t.after(() => { config.pickupChannel = previous; });
+  config.pickupChannel = 'whatsapp';
+  for (const consent of [true, false, undefined, 'true']) {
+    const s = await rehearsal({ whatsappOptIn: consent });
+    const saved = (await s.orderRef.get()).data();
+    assert.equal(saved.whatsappOptIn, consent === true);
+    assert.equal(saved.notificationChannel, 'whatsapp');
+    await s.advance('Decorating', 0);
+    await s.advance('Ready', 1);
+    await Promise.all([s.runWorker(), s.runWorker()]);
+    await s.advance('Collected', 2);
+    await s.runWorker();
+    assert.equal((await s.track()).status, 'Collected');
+    assert.equal(s.messages.length, consent === true ? 1 : 0);
+    if (consent === true) assert.equal(s.messages[0].get('To'), 'whatsapp:+6591234567');
+  }
 });

@@ -15,8 +15,8 @@ async function checkStudioSchema(rules,config,previous=[],options={}) {
     throw Error('The event and order sync point to different Airtable tables.');
   if(!env.AIRTABLE_TOKEN)throw Error('Connect Airtable before saving live.');
   const url='https://api.airtable.com/v0/meta/bases/'+encodeURIComponent(base)+'/tables';
-  async function request(target,body){
-    const response=await send(target,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(8000),
+  async function request(target,body,method=body?'POST':'GET'){
+    const response=await send(target,{method,redirect:'error',signal:AbortSignal.timeout(8000),
       headers:{Authorization:'Bearer '+env.AIRTABLE_TOKEN,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
     if(!response.ok)throw Error('Airtable schema check returned HTTP '+response.status+'. Check the event table and Airtable permissions.');
     return response.json();
@@ -37,6 +37,11 @@ async function checkStudioSchema(rules,config,previous=[],options={}) {
     Font:[...new Set(rules.flatMap(r=>r.fonts.map(f=>f.name)))],
     Status:['Queued','Engraving','Ready','Collected']
   };
+  const reusable=(options.reusable??[]).flatMap(saved=>{
+    const col=initial.find(f=>f.id===saved.id && f.name===saved.name && textTypes.includes(f.type)
+      && /^\[event-studio:[a-z][a-z0-9-]*\]$/.test(f.description??''));
+    return col?[col]:[];
+  });
   const wants=[];
   const seen=new Set([...required.keys()].map(n=>n.toLowerCase()));
   for(const rule of rules){
@@ -46,7 +51,7 @@ async function checkStudioSchema(rules,config,previous=[],options={}) {
       const owned=initial.filter(col=>col.description?.includes(tag));
       const old=prior?.detailFields?.find(col=>col.id===f.id);
       if(owned.length>1)throw Error('Multiple Airtable columns match '+f.label+'. Review their mapping.');
-      f.airtableColumn=owned[0]?.name||old?.airtableColumn||f.airtableColumn;
+      f.airtableColumn=(reusable.includes(owned[0])?null:owned[0]?.name)||old?.airtableColumn||f.airtableColumn;
       const key=f.airtableColumn.toLowerCase();
       if(seen.has(key))throw Error('Multiple answers use the Airtable column '+f.airtableColumn+'. Give them distinct destinations.');
       seen.add(key);
@@ -55,8 +60,26 @@ async function checkStudioSchema(rules,config,previous=[],options={}) {
   }
   const missing=[];
   for(const name of required.keys())if(!byName(initial,name))missing.push({name,type:'singleLineText'});
-  for(const {field,tag} of wants)if(!byName(initial,field.airtableColumn))
-    missing.push({name:field.airtableColumn,type:'singleLineText',description:tag});
+  const spare=reusable.filter(col=>!seen.has(col.name.toLowerCase()));
+  const renames=[];
+  for(const item of wants){
+    const name=item.field.airtableColumn;
+    const existing=byName(initial,name);
+    const source=existing?(reusable.includes(existing)&&existing.description!==item.tag?existing:null):spare.shift();
+    if(source){
+      renames.push({item,source});
+    }else if(!existing){
+      missing.push({name,type:'singleLineText',description:item.tag});
+    }
+  }
+  if(renames.length){
+    const rows=await request('https://api.airtable.com/v0/'+encodeURIComponent(base)+'/'+encodeURIComponent(table)+'?maxRecords=1');
+    if(!Array.isArray(rows.records)||rows.records.length)throw Error('The orders table must be empty to reassign a question column.');
+    for(const {item,source} of renames){
+      await request(url+'/'+encodeURIComponent(table)+'/fields/'+encodeURIComponent(source.id),
+        {name:item.field.airtableColumn,description:item.tag},'PATCH');
+    }
+  }
   const deadline=Date.now()+75000;
   for(const field of missing){
     if(Date.now()>deadline)break;
@@ -66,25 +89,35 @@ async function checkStudioSchema(rules,config,previous=[],options={}) {
   }
   const final=await readFields();
   const problems=[];
+  for(const {item,source} of renames){
+    const field=final.find(col=>col.id===source.id);
+    if(field?.name!==item.field.airtableColumn || field?.description!==item.tag)
+      problems.push('Could not verify reused column '+item.field.airtableColumn);
+  }
   for(const [name,types] of required){
     const col=byName(final,name);
     if(!col||col.name!==name||!types.includes(col.type)){problems.push(name+' needs a writable '+types.join(' or ')+' field');continue;}
     if(col.type==='singleSelect'){
       const absent=(choices[name]??[]).filter(v=>!col.options?.choices?.some(c=>c.name===v));
-      if(absent.length)problems.push(name+' is missing choices '+absent.join(', '));
+      if(name==='Gift'){
+        for(let i=0;i<rules.length;i++){
+          if(absent.includes(choices.Gift[i])) rules[i].pendingGiftChoice=choices.Gift[i];
+        }
+      }else if(absent.length)problems.push(name+' is missing choices '+absent.join(', '));
     }
   }
-  if(problems.length)throw Error('Airtable check failed. '+problems.join('. ')+'.');
-  const warnings=[];
+
   for(const {rule,field,tag} of wants){
     const col=byName(final,field.airtableColumn);
     if(col&&textTypes.includes(col.type)&&(!col.description?.includes('[event-studio:')||col.description.includes(tag))){
       field.airtableColumn=col.name;
     }else{
-      rule.detailFields=rule.detailFields.filter(f=>f.id!==field.id);
-      warnings.push(rule.name+' – '+field.label+' is saved in the editor only. Check column '+field.airtableColumn+' and Save again.');
+      problems.push(rule.name+' / '+field.label+' needs a writable text column named '+field.airtableColumn);
     }
   }
-  return warnings;
+  if(problems.length)throw Error('Event was not published. '+problems.join('. ')+'. Check Airtable permissions and column types, then Save again.');
+  options.onSpareColumns?.(spare.filter(old=>final.some(col=>col.id===old.id && col.name===old.name && col.description===old.description))
+    .map(({id,name})=>({id,name})));
+  return [];
 }
 module.exports={checkStudioSchema};

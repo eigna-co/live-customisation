@@ -19,8 +19,8 @@ const {checkStudioSchema}=require('./studio-schema');
 const serviceOptions = { getDb, verifyToken: token => { getDb(); return getAuth().verifyIdToken(token, true); }, webApiKey: () => webApiKey.value() };
 const handler = createQueueHandler({ ...serviceOptions, studioEndpoint: 'guest' });
 const studioAirtableToken = defineSecret('EVENT_STUDIO_AIRTABLE_TOKEN');
-function checkPublishedSchema(rules, config, previous) {
-  return checkStudioSchema(rules, config, previous, {env:{
+function checkPublishedSchema(rules, config, previous, reusable, onSpareColumns) {
+  return checkStudioSchema(rules, config, previous, {reusable,onSpareColumns,env:{
     AIRTABLE_BASE:process.env.AIRTABLE_BASE, AIRTABLE_TABLE:process.env.AIRTABLE_TABLE,
     AIRTABLE_TOKEN:studioAirtableToken.value()
   }});

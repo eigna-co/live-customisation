@@ -100,6 +100,9 @@ function validateRedemption(payload, products = PRODUCTS, {requireCompany=true}=
   }
 
   return { name, company, email, phone, gift,
+    ...(eventConfig.pickupChannel === 'whatsapp' && {
+      notificationChannel: 'whatsapp', whatsappOptIn: payload.whatsappOptIn === true,
+    }),
     decoration: personalisation.decoration,
     font: personalisation.font.name };
 }

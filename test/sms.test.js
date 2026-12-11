@@ -80,3 +80,28 @@ test('oversized or non-ASCII collection location blocks before submitting', asyn
     assert.equal(s.calls(), 0); assert.equal(s.order().smsState, 'Blocked');
   }
 });
+
+test('WhatsApp pickup uses the approved template once and requires guest opt-in', async () => {
+  const whatsEnv = { ...env, TWILIO_WHATSAPP_FROM: '+15551234567', TWILIO_WHATSAPP_CONTENT_SID: 'HX' + '4'.repeat(32) };
+  for (const whatsappOptIn of [true, false, undefined]) {
+    const s = setup({ notificationChannel: 'whatsapp', whatsappOptIn });
+    const submissions = [];
+    const send = () => s.run({ env: whatsEnv, fetchImpl: async (_, options) => {
+      submissions.push(new URLSearchParams(options.body));
+      return { ok: true, json: async () => ({ sid: 'SM' + '3'.repeat(32), status: 'queued' }) };
+    } });
+    await Promise.all([send(), send()]);
+    assert.equal(submissions.length, whatsappOptIn ? 1 : 0);
+    assert.equal(s.order().smsState, whatsappOptIn ? 'Accepted' : 'Skipped');
+    if (whatsappOptIn) {
+      assert.deepEqual(Object.fromEntries(submissions[0]), {
+        To: 'whatsapp:+6591234567', From: 'whatsapp:+15551234567',
+        ContentSid: whatsEnv.TWILIO_WHATSAPP_CONTENT_SID, ContentVariables: '{"1":"NU-0123456789"}',
+      });
+    }
+  }
+  const missing = setup({ notificationChannel: 'whatsapp', whatsappOptIn: true });
+  await missing.run();
+  assert.equal(missing.calls(), 0);
+  assert.equal(missing.order().smsState, 'Blocked');
+});

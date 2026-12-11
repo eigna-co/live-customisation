@@ -38,9 +38,45 @@ test('saving a gift creates its answer column, rechecks it, and preserves its ma
   assert.equal(calls.filter(c=>c==='POST').length,1);
   allow=false;
   rule.detailFields.push({id:'tote-size',label:'Size',airtableColumn:'Guest - Tote Size'});
-  const warnings=await checkStudioSchema([rule],config,[],options);
-  assert.equal(warnings.length,1);
-  assert.deepEqual(rule.detailFields,[field]);
+  await assert.rejects(checkStudioSchema([rule],config,[],options),/Guest - Tote Size/);
+  assert.equal(rule.detailFields.length,2);
+  allow=true;
+  const gift=fields.find(f=>f.name==='Gift');
+  gift.type='singleSelect';
+  gift.options={choices:[]};
+  await checkStudioSchema([rule],config,[],options);
+  assert.equal(rule.pendingGiftChoice,'tote');
   fields.find(f=>f.name==='Gift').type='formula';
   await assert.rejects(checkStudioSchema([rule],config,[],options),/Gift needs a writable/);
+});
+
+test('verified reset pool recycles Tote colour for Tumbler engraving by ID and preserves reserved fields',async()=>{
+  const env={AIRTABLE_BASE:'appT',AIRTABLE_TABLE:'tblT',AIRTABLE_TOKEN:'stub'};
+  const fields=['Name','Company','Email','Phone','Gift','Decoration','Font','Ticket','Status'].map(name=>({name,type:'singleLineText'}));
+  const tote={id:'fldTote',name:'Bag colour',description:'[event-studio:bag-colour]',type:'singleLineText'};
+  const reserved={...tote,id:'fldReserved',name:'Automation input',description:'[event-studio:automation]'};
+  fields.push(reserved,tote);
+  const field={id:'engraving',label:'Engraving',airtableColumn:'Engraving text'};
+  const rule={id:'tumbler',name:'Tumbler',fonts:[],detailFields:[field]};
+  let populated=true,patches=0;
+  const options={env,reusable:[{id:tote.id,name:tote.name}],fetchImpl:async(url,req)=>{
+    let result;
+    if(url.includes('maxRecords'))result={records:populated?[{}]:[]};
+    else if(req.method==='PATCH'){
+      assert.ok(url.endsWith('/fields/fldTote'));
+      Object.assign(tote,JSON.parse(req.body));patches++;result=tote;
+    }else{
+      assert.equal(req.method,'GET');
+      result={tables:[{id:'tblT',fields:structuredClone(fields)}]};
+    }
+    return {ok:true,json:async()=>result};
+  }};
+  await assert.rejects(checkStudioSchema([rule],{products:[]},[],options),/empty/);
+  assert.equal(patches,0);
+  populated=false;
+  await checkStudioSchema([rule],{products:[]},[],options);
+  await checkStudioSchema([rule],{products:[]},[],options);
+  assert.equal(patches,1);
+  assert.equal(tote.name,'Engraving text');assert.equal(tote.description,'[event-studio:engraving]');
+  assert.equal(reserved.name,'Automation input');
 });

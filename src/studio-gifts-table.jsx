@@ -3,7 +3,7 @@ import Colour from './studio-colour';
 import React,{useState,useRef,useEffect} from 'react';
 import {MAX_DETAIL_FIELDS,generatedColumn} from '../firebase-functions/detail-fields';
 import {EngravingPositionEditor} from './engraving-placement';
-import {PHOTO} from './template-model';
+import {studioGiftPhoto} from './studio-gift-photo';
 
 function GiftFontChoices({gift,onChange}){
   const [name,setName]=useState(''),[error,setError]=useState('');
@@ -73,7 +73,7 @@ export default function StudioGiftsTable({start,end,locked=false,products,onAdd,
           {products.length===0&&<tr><td colSpan="5">No gifts yet. Use Add gift to create one.</td></tr>}
           {products.map((p,i)=><tr key={p.id}>
             <td><div className="ts-gift-name">
-              {p.photo?<img src={p.photo===PHOTO?photo:p.photo} alt=""/>:<span className="ts-gift-placeholder" aria-hidden="true">◇</span>}
+              {studioGiftPhoto(p,photo)?<img src={studioGiftPhoto(p,photo)} alt=""/>:<span className="ts-gift-placeholder" aria-hidden="true">◇</span>}
               <input disabled={locked} ref={el=>{if(el)names.current.set(p.id,el);else names.current.delete(p.id)}} aria-label={'Gift name '+(i+1)} maxLength={80} value={p.name}
                 onChange={e=>onChange(p.id,{name:e.target.value})}/>
             </div></td>
@@ -102,7 +102,7 @@ export default function StudioGiftsTable({start,end,locked=false,products,onAdd,
         <button disabled={!active.photoBackdrop} onClick={()=>onChange(active.id,{photoBackdrop:null})}>Reset photo backdrop</button>
       </div>
       <GiftFontChoices key={active.id} gift={active} onChange={onChange}/>
-      <EngravingPositionEditor key={active.id} src={active.photo===PHOTO?photo:active.photo} product={active}
+      <EngravingPositionEditor key={active.id} src={studioGiftPhoto(active,photo)} product={active}
         onChange={engravingPlacement=>onChange(active.id,{engravingPlacement})} onUpload={()=>onUpload(active.id)}
         onRemove={()=>onChange(active.id,{photo:''})}/>
       <section className="ts-gift-questions" aria-label="Personalisation for this gift">

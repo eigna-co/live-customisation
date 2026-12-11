@@ -4,10 +4,10 @@ import ClearOrders from './clear-orders';
 import TemplateStudio from './template-studio';
 import { mirrorLabel, smsLabel, staffMessage } from './staff-copy';
 
-async function api(action, payload = {}, token) {
-  const response = await fetch((action==='save-studio'||['staff-export-airtable','staff-check-export','staff-clear-airtable'].includes(action))?'/api/staff/studio/save':'/api/redemptions', {
+async function api(action, payload = {}, token, signal) {
+  const response = await fetch((action==='save-studio'||['staff-export-airtable','staff-check-export','staff-reset-event','staff-watch-export'].includes(action))?'/api/staff/studio/save':'/api/redemptions', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ action, ...payload }), signal: AbortSignal.timeout(action==='save-studio'?125000:25000),
+    body: JSON.stringify({ action, ...payload }), signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(25000)]) : AbortSignal.timeout(action==='save-studio'?125000:25000),
   });
   const result = await response.json();
   if (!response.ok) { const error = new Error(result.error || 'Request failed'); error.status = response.status; throw error; }
@@ -88,12 +88,13 @@ export default function StaffScreen() {
     try{
       const filename='Event-orders-'+new Date().toISOString().slice(0,10)+'.xlsx';
       const handle=window.showSaveFilePicker ? await window.showSaveFilePicker({suggestedName:filename}) : null;
-      let columns,offset;
+      let columns,offset,stamp,hasDates;
       const rows=new Map(), cursors=new Set();
       do{
         const page=await api('staff-export-airtable',{offset},token);
         if(sessionRef.current?.token!==token)return;
-        if(!columns)columns=page.columns;
+        if(!columns){columns=page.columns;stamp=page.stamp;hasDates=page.hasDates;}
+        else if(page.stamp!==stamp)throw Error('Event changed during export.');
         for(const record of page.records)rows.set(record.id,record.fields);
         offset=page.offset;
         if(offset){
@@ -116,7 +117,7 @@ export default function StaffScreen() {
       setTimeout(()=>URL.revokeObjectURL(url),60000);
       }
       if(sessionRef.current?.token!==token)return;
-      setBackup({columns,records:[...rows].map(([id,fields])=>({id,fields})),blob,saved:!!handle});
+      setBackup({columns,stamp,hasDates,records:[...rows].map(([id,fields])=>({id,fields})),blob,saved:!!handle});
       setExportMessage('Exported '+rows.size+' Airtable orders.');
     }catch(error){
       if(sessionRef.current?.token===token){
@@ -160,8 +161,8 @@ export default function StaffScreen() {
         {order.isTest && <p><strong>Test order — not event stock</strong></p>}
         <p>Engraving: <strong>{order.decoration}</strong> · {order.font}</p><p>Status: <strong>{statusLabel(order.status)}</strong></p>
         <p>Airtable: {order.airtableVerified ? 'Record verified' : mirrorLabel(order.mirrorState === 'Synced' ? 'Pending' : order.mirrorState)}</p>
-        <p>Collection SMS: {smsLabel(order)}</p>
-        {order.smsState === 'Blocked' && <button disabled={busy} onClick={() => update(order, 'staff-retry-sms')}>Retry SMS after setup</button>}
+        <p>{order.notificationChannel === 'whatsapp' ? 'Collection WhatsApp' : 'Collection SMS'}: {smsLabel(order)}</p>
+        {order.smsState === 'Blocked' && <button disabled={busy} onClick={() => update(order, 'staff-retry-sms')}>Retry notification after setup</button>}
         {advance[order.status] && <button disabled={busy} onClick={() => update(order)}>{order.status === 'Queued' ? 'Start engraving' : order.status === 'Decorating' ? 'Mark ready' : 'Confirm collected'}</button>}
         {['Error', 'Review', 'Processing'].includes(order.mirrorState) && <button disabled={busy} onClick={() => update(order, 'staff-retry-sync')}>{order.mirrorState === 'Review' ? 'Check Airtable record' : order.mirrorState === 'Processing' ? 'Retry sync after 2 minutes' : 'Retry sync'}</button>}
       </article>)}</div>

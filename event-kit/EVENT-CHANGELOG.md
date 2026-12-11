@@ -55,3 +55,7 @@ Combined the reusable editor and mapped guest questions with the October Firebas
 ## 10 December 2026 - Clear Airtable orders
 
 Staff must save the latest Excel export and explicitly confirm before clearing customer rows from the configured orders table. Implemented in the review checkout with per-batch server checks and a final empty-table check. No production deletion used for testing.
+
+## 11 December 2026 - Start the next event after clearing Airtable
+
+Confirmed clearing of a current export closes checkout and unlocks dates and gifts only after the table is verified empty. A new event has fresh stock and allows one gift per normalised email. Guest pages check for design changes during stock refresh. Browser rehearsal checked guest dates, gift selection, and Clear disabling after a new record. The isolated backend suite passed 165 tests. The new event and its live Airtable writes were not exercised in production.
